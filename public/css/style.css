@@ -7463,3 +7463,12 @@ select option {
   width: 14px;
   height: 14px;
 }
+
+/* application en pause (disque absent) */
+.st-paused {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.dot.st-paused {
+  background: var(--warn);
+}

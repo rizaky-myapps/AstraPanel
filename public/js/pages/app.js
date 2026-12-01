@@ -198,18 +198,26 @@ function renderHeader(el, app) {
 
 function renderBusy(el, app) {
   const busy = app.runtime.busy;
+  if (!busy && app.runtime.paused) {
+    // disque de l'application débranché : en pause jusqu'à son retour
+    setHTML(
+      el,
+      html`<div class="alert warn">${icon('disk')}<div><b>Disque absent</b> (<span class="mono">${app.runtime.paused.root}</span>) : l’application est en pause. Elle reprendra toute seule dès que le disque sera rebranché et monté${app.desired === 'running' ? ' (puis redémarrée)' : ''}. ${isAdmin() ? html`<a href="/storage">Stockage</a>` : ''}</div></div>`,
+    );
+    return;
+  }
   if (!busy) {
     el.textContent = '';
     return;
   }
-  const labels = { deploy: 'Déploiement en cours', install: 'Installation des dépendances', build: 'Build en cours', archive: 'Import de l’archive' };
+  const labels = { deploy: 'Déploiement en cours', install: 'Installation des dépendances', build: 'Build en cours', archive: 'Import de l’archive', move: 'Déplacement du dossier' };
   setHTML(
     el,
     html`<div class="alert busy">
       <div class="spinner sm"></div>
       <div>${labels[busy] || 'Tâche en cours'}… suivez la progression dans la console.</div>
       <span class="spacer"></span>
-      ${busy !== 'archive' ? html`<button class="btn btn-sm btn-ghost" data-cancel>${icon('x')} Annuler</button>` : ''}
+      ${busy !== 'archive' && busy !== 'move' ? html`<button class="btn btn-sm btn-ghost" data-cancel>${icon('x')} Annuler</button>` : ''}
     </div>`,
   );
 }

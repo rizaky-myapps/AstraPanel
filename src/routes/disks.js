@@ -38,8 +38,9 @@ export async function appLocations(config, disks = null) {
   return out;
 }
 
-export function diskRoutes(router, { config, apps }) {
-  const admin = { admin: true };
+// Opérations du service root (formatage, montage) : demande, suivi, et remontage automatique d'un disque rebranché
+const fstabPath = () => process.env.ASTRA_FSTAB || '/etc/fstab';
+export function diskJobs(config) {
   const requestFile = path.join(config.dataDir, 'disk-request');
   const statusFile = path.join(config.dataDir, 'disk-status.json');
 
@@ -51,21 +52,6 @@ export function diskRoutes(router, { config, apps }) {
       return { ...status, state: 'error', message: 'Le service de gestion des disques ne répond pas : mettez à jour le panel (sudo astrapanel-update), puis recommencez.' };
     }
     return status;
-  }
-
-  // Partition qui contient le dossier de chaque application : le point de montage le plus précis
-  // (une application dans data/apps est sur la partition de « / » ; une autre sur /mnt/astrapanel/… sur ce disque)
-  function placeApps(disks) {
-    const mounts = disks.flatMap((d) => d.partitions.flatMap((p) => p.mounts.filter((m) => m.startsWith('/')).map((m) => ({ m, p }))));
-    const where = new Map();
-    for (const a of apps.apps) {
-      const dir = apps.dir(a);
-      const best = mounts.filter(({ m }) => m === '/' || dir === m || dir.startsWith(`${m}/`)).sort((x, y) => y.m.length - x.m.length)[0];
-      if (!best) continue;
-      if (!where.has(best.p.path)) where.set(best.p.path, []);
-      where.get(best.p.path).push({ id: a.id, name: a.name, type: a.type });
-    }
-    return where;
   }
 
   async function submit(request) {
@@ -81,6 +67,46 @@ export function diskRoutes(router, { config, apps }) {
     await writeFile(`${requestFile}.tmp`, JSON.stringify({ id, ...request, at: Date.now() }), { mode: 0o600 });
     await rename(`${requestFile}.tmp`, requestFile);
     return status;
+  }
+
+  // Disque d'applications absent (débranché) : s'il est de nouveau là (même UUID que dans /etc/fstab, pas monté), le
+  // service root le remonte au même endroit. Une tentative par minute au plus.
+  const lastTry = new Map();
+  async function remount(root) {
+    if (!helperInstalled() || Date.now() - (lastTry.get(root) || 0) < 60_000) return false;
+    lastTry.set(root, Date.now());
+    const fstab = await readFile(fstabPath(), 'utf8').catch(() => '');
+    const line = fstab.split('\n').map((l) => l.trim().split(/\s+/)).find(([spec, mnt]) => mnt === root && /^UUID=/.test(spec || ''));
+    const uuid = line?.[0].slice(5);
+    if (!uuid) return false;
+    const volume = (await listDisks().catch(() => [])).flatMap((d) => d.partitions).find((p) => p.uuid === uuid);
+    if (!volume || volume.mounts.length || !volume.canMount) return false;
+    const current = await job();
+    if (current && (current.state === 'pending' || current.state === 'running')) return false;
+    await submit({ action: 'mount', device: volume.path, label: cleanLabel(path.basename(root)) });
+    return true;
+  }
+
+  return { job, submit, remount, statusFile };
+}
+
+export function diskRoutes(router, { config, apps, diskJobs: jobs = diskJobs(config) }) {
+  const admin = { admin: true };
+  const { job, submit, statusFile } = jobs;
+
+  // Partition qui contient le dossier de chaque application : le point de montage le plus précis
+  // (une application dans data/apps est sur la partition de « / » ; une autre sur /mnt/astrapanel/… sur ce disque)
+  function placeApps(disks) {
+    const mounts = disks.flatMap((d) => d.partitions.flatMap((p) => p.mounts.filter((m) => m.startsWith('/')).map((m) => ({ m, p }))));
+    const where = new Map();
+    for (const a of apps.apps) {
+      const dir = apps.dir(a);
+      const best = mounts.filter(({ m }) => m === '/' || dir === m || dir.startsWith(`${m}/`)).sort((x, y) => y.m.length - x.m.length)[0];
+      if (!best) continue;
+      if (!where.has(best.p.path)) where.set(best.p.path, []);
+      where.get(best.p.path).push({ id: a.id, name: a.name, type: a.type });
+    }
+    return where;
   }
 
   async function target(device) {

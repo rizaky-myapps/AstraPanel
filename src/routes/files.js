@@ -71,7 +71,8 @@ function sendRaw(req, res, file, size) {
 
 export function fileRoutes(router, { apps, config }) {
   const q = (ctx, key) => ctx.query.get(key) ?? '';
-  const appDir = (ctx) => apps.dir(apps.get(ctx.params.id));
+  // disque de l'application absent : refusé (rien n'est écrit à la place du disque, sur la carte SD)
+  const appDir = (ctx) => apps.readyDir(apps.get(ctx.params.id));
   const base = '/api/apps/:id/files';
 
   router.get(base, (ctx) => listDir(appDir(ctx), q(ctx, 'path')));

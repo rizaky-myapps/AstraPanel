@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { HttpError } from '../http/util.js';
 import { assertDomainsFree, normalizeDomains } from '../domains.js';
@@ -10,6 +10,23 @@ import { LogBuffer, stripAnsi } from './logs.js';
 import { REFUSED_ALREADY_RUNNING, REFUSED_FROM_APP } from '../instance.js';
 import { FLAVORS, JAR, MC_DEFAULTS, MC_PORT, cleanMinecraft, download, ensureJava, javaBin, launchCommand, resolveServer, setServerPort, writeEula } from './minecraft.js';
 import { baseEnv, killGroup, pipeOutput, runCommand, runShell } from './process.js';
+import { listMounts } from '../storage.js';
+import { ASTRA_DIR, dataMountRoots } from '../disks.js';
+
+// Disques de données : un fichier repère, créé par le panel quand le disque est vraiment monté, prouve que le dossier
+// des applications est bien sur le disque (et non sur le point de montage vide, sur la carte SD, disque débranché)
+const DISK_MARKER = '.disque-astrapanel';
+const STORAGE_CHECK_EVERY = 5000;
+export const storageRoot = (base) => (base.endsWith(`/${ASTRA_DIR}/apps`) ? base.slice(0, -`/${ASTRA_DIR}/apps`.length) : path.dirname(base));
+function isMountpoint(dir) {
+  try {
+    const a = statSync(dir);
+    const b = statSync(path.dirname(dir));
+    return a.dev !== b.dev || a.ino === b.ino;
+  } catch {
+    return false;
+  }
+}
 import { CLK_TCK, sampleProcessGroups } from './stats.js';
 import { addrInUsePort, listProcesses, portOwner } from '../ports.js';
 
@@ -124,6 +141,9 @@ export class AppManager {
     // appelé quand les domaines ou les ports changent (tunnel Cloudflare)
     this.publish = publish || (async () => ({}));
     this.onPortsChange = () => {}; // gestion des ports de la box (serveurs de jeux)
+    // disque d'une application absent : demande de remontage (voir routes/disks.js) ; points de montage de données
+    this.onStorageMissing = () => {};
+    this.dataMounts = async () => (await listMounts().catch(() => [])).map((m) => m.mount).filter((m) => dataMountRoots().some((r) => m.startsWith(r)));
     // ports joignables depuis Internet ([début, fin], IPv4 partagée) ou null : tous (voir nat/index.js)
     this.publicPortRange = () => null;
     this.config = config;
@@ -153,6 +173,106 @@ export class AppManager {
     return path.join(app.base || this.config.appsDir, app.id);
   }
 
+  // ---- Disque des applications : pause tant qu'il est absent ----------------------------------------------
+  // Le dossier de l'application est-il disponible ? (toujours, dans data/apps ; sur un disque de données : seulement
+  // s'il est monté, prouvé par son fichier repère)
+  storageReady(app) {
+    if (!app.base) return true;
+    const root = storageRoot(app.base);
+    const marker = path.join(root, ASTRA_DIR, DISK_MARKER);
+    try {
+      statSync(marker);
+      return true;
+    } catch {
+      // pas de repère (disque débranché, ou monté avant que le panel ne le pose)
+    }
+    if (!isMountpoint(root)) return false;
+    try {
+      statSync(path.join(root, ASTRA_DIR));
+    } catch {
+      return false;
+    }
+    try {
+      writeFileSync(marker, 'Disque de données AstraPanel : ne pas supprimer ce fichier.\n', { flag: 'wx' });
+    } catch {
+      // lecture seule : tant pis, le disque est monté
+    }
+    return true;
+  }
+
+  // Dossier de l'application retrouvé sur un autre disque monté (remonté ailleurs) : <montage>/astrapanel/apps/<id>
+  async findAppFolder(app) {
+    for (const mount of await this.dataMounts()) {
+      const base = path.join(mount, ASTRA_DIR, 'apps');
+      if (base === app.base || !existsSync(path.join(base, app.id))) continue;
+      if (existsSync(path.join(mount, ASTRA_DIR, DISK_MARKER)) || isMountpoint(mount)) return base;
+    }
+    return null;
+  }
+
+  // Disque absent : application arrêtée et en pause (elle garde son état « démarrée » pour reprendre au retour)
+  async pause(app) {
+    const rt = this.rt(app.id);
+    const root = storageRoot(app.base);
+    if (!rt.paused) {
+      rt.paused = { reason: 'disk', root };
+      this.logsFor(app.id).system(`⏸ Disque absent (${root}) : application en pause. Elle reprendra toute seule dès que le disque sera rebranché et monté.`);
+    }
+    clearTimeout(rt.restartTimer);
+    rt.restartTimer = null;
+    if (rt.child) await this.terminate(app);
+    rt.status = 'stopped';
+    this.onStorageMissing(root);
+  }
+
+  // Vérifie le disque de chaque application (toutes les 5 secondes) : pause, dossier retrouvé, reprise
+  async checkStorage() {
+    if (this.checkingStorage) return;
+    this.checkingStorage = true;
+    try {
+      for (const app of [...this.apps]) {
+        if (!app.base || !this.find(app.id)) continue;
+        const rt = this.rt(app.id);
+        let ready = this.storageReady(app);
+        if (!ready) {
+          const found = await this.findAppFolder(app);
+          if (found) {
+            this.logsFor(app.id).system(`Dossier de l’application retrouvé dans ${found} (disque remonté ailleurs)`);
+            app.base = found;
+            this.store.save();
+            ready = this.storageReady(app);
+          }
+        }
+        if (!ready) await this.pause(app);
+        else if (rt.paused) {
+          rt.paused = null;
+          this.logsFor(app.id).system('▶ Disque de retour : fin de la pause');
+          if (app.desired === 'running' && !rt.child && !this.shuttingDown) this.launch(app).catch(() => {});
+        }
+      }
+    } finally {
+      this.checkingStorage = false;
+    }
+  }
+
+  startStorageWatch() {
+    clearInterval(this.storageTimer);
+    this.storageTimer = setInterval(() => this.checkStorage().catch(() => {}), STORAGE_CHECK_EVERY);
+    this.storageTimer.unref?.();
+  }
+
+  // Avant d'agir sur les fichiers d'une application (tâches, import, fichiers, SFTP) : son disque doit être là
+  assertStorage(app) {
+    if (this.storageReady(app)) return;
+    throw new HttpError(409, `Le disque de « ${app.name} » n’est pas branché (${storageRoot(app.base)}) : l’application est en pause jusqu’à son retour`);
+  }
+
+  // Dossier d'une application, après vérification de son disque
+  readyDir(app) {
+    this.assertStorage(app);
+    return this.dir(app);
+  }
+
   // Emplacement choisi pour les nouvelles applications d'un type (Paramètres → Général), ou null : data/apps
   baseFor(type) {
     const group = type === 'bot' ? 'bots' : type === 'minecraft' ? 'servers' : 'sites';
@@ -165,6 +285,7 @@ export class AppManager {
     const app = this.get(id);
     const rt = this.rt(id);
     this.assertIdle(rt);
+    this.assertStorage(app);
     const target = base || null;
     const from = this.dir(app);
     const to = path.join(target || this.config.appsDir, app.id);
@@ -251,6 +372,7 @@ export class AppManager {
         cpu: rt.cpu,
         memory: rt.memory,
         busy: rt.busy,
+        paused: rt.paused || null,
         deployQueued: Boolean(rt.deployAfterTask),
         webhookRejectedAt: rt.webhookRejectedAt || null,
       },
@@ -460,7 +582,11 @@ export class AppManager {
     if (needsPort(type) && !app.port) app.port = mc ? await this.allocateMinecraftPort() : await this.allocatePort();
     // emplacement choisi pour ce type d'application (un disque de données), sinon data/apps
     const base = this.baseFor(type);
-    if (base) app.base = base;
+    if (base) {
+      // disque choisi pour ce type débranché : pas de dossier créé à sa place (sur la carte SD)
+      if (!this.storageReady({ base })) throw new HttpError(409, `Le disque choisi pour ce type d’application n’est pas branché (${storageRoot(base)}) : rebranchez-le, ou choisissez un autre emplacement (Paramètres → Général)`);
+      app.base = base;
+    }
 
     try {
       await mkdir(this.dir(app), { recursive: true });
@@ -647,6 +773,20 @@ export class AppManager {
   async launch(app, { userAction = false } = {}) {
     const rt = this.rt(app.id);
     if (rt.child) return;
+    // disque de l'application absent : pause (démarrage dès son retour), jamais de dossier recréé sur la carte SD
+    if (!this.storageReady(app)) {
+      const found = await this.findAppFolder(app);
+      if (found) {
+        this.logsFor(app.id).system(`Dossier de l’application retrouvé dans ${found} (disque remonté ailleurs)`);
+        app.base = found;
+        this.store.save();
+      } else {
+        await this.pause(app);
+        if (userAction) throw new HttpError(409, `Le disque de « ${app.name} » n’est pas branché (${storageRoot(app.base)}) : elle démarrera dès qu’il sera remonté`);
+        return;
+      }
+    }
+    rt.paused = null;
     const refuse = (message, advice) => {
       this.logsFor(app.id).system(`✖ ${message}. ${advice}`);
       app.desired = 'stopped';
@@ -1080,6 +1220,7 @@ export class AppManager {
     if (!TASKS[task]) throw new HttpError(400, 'Tâche inconnue');
     if (app.type === 'minecraft' && task !== 'deploy') throw new HttpError(400, 'Serveur Minecraft : utilisez « Déployer maintenant » (téléchargement de Java et du serveur)');
     this.assertIdle(rt);
+    this.assertStorage(app);
     rt.busy = task;
     const log = this.logsFor(id);
     const label = TASKS[task];
@@ -1223,6 +1364,7 @@ export class AppManager {
     const app = this.get(id);
     const rt = this.rt(id);
     this.assertIdle(rt);
+    this.assertStorage(app);
     const lower = filename.toLowerCase();
     let command;
     let args;
@@ -1312,6 +1454,7 @@ export class AppManager {
   async shutdown() {
     this.shuttingDown = true;
     clearInterval(this.statsTimer);
+    clearInterval(this.storageTimer);
     for (const rt of this.runtime.values()) {
       clearTimeout(rt.restartTimer);
       if (rt.taskChild) killGroup(rt.taskChild.pid, 'SIGTERM');

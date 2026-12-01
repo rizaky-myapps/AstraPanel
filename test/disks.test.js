@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { classifyDisks, cleanLabel } from '../src/disks.js';
 import { handle } from '../deploy/disk.mjs';
 import { startTestPanel, waitFor } from './helpers.js';
@@ -81,7 +81,8 @@ test('outil root : formatage (disque entier, partition), montage, refus', async 
       calls.push([cmd, ...args].join(' ') + (opts.input ? ` <<${JSON.stringify(opts.input)}` : ''));
       // sfdisk crée la partition sdb1
       if (cmd === 'sfdisk') tree = { blockdevices: tree.blockdevices.map((d) => (d.name === 'sdb' ? { ...d, children: [{ name: 'sdb1', path: '/dev/sdb1', type: 'part', size: 1e12 }] } : d)) };
-      if (cmd === 'blkid') return { stdout: 'abcd-1234\n' };
+      // un UUID par partition, comme en vrai (abcd-sdb1…)
+      if (cmd === 'blkid') return { stdout: `abcd-${args.at(-1).split('/').pop()}\n` };
       return { stdout: '' };
     },
   };
@@ -95,7 +96,7 @@ test('outil root : formatage (disque entier, partition), montage, refus', async 
     calls.filter((c) => !c.startsWith('partx') && !c.startsWith('udevadm') && !c.startsWith('systemctl')),
     ['wipefs -a /dev/sdb', 'sfdisk --quiet /dev/sdb <<"label: gpt\\n,,L\\n"', 'mkfs.ext4 -F -q -m 1 -L Donnees /dev/sdb1', 'blkid -s UUID -o value /dev/sdb1', `mount -t ext4 /dev/sdb1 ${r.mount}`],
   );
-  assert.match(readFileSync(fstab, 'utf8'), new RegExp(`UUID=abcd-1234 ${r.mount} ext4 defaults,nofail,x-systemd.device-timeout=10s 0 2`));
+  assert.match(readFileSync(fstab, 'utf8'), new RegExp(`UUID=abcd-sdb1 ${r.mount} ext4 defaults,nofail,x-systemd.device-timeout=10s 0 2`));
   assert.match(readFileSync(`${fstab}.avant-astrapanel`, 'utf8'), /UUID=old-uuid \/mnt\/data/, 'copie de l’ancien fstab');
 
   // partition montée sous /mnt : démontée, retirée de fstab, reformatée
@@ -149,6 +150,8 @@ test('Stockage : liste, formatage demandé au service root, emplacement des appl
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const mnt = path.join(tmp, 'mnt');
   mkdirSync(path.join(mnt, 'data', 'astrapanel'), { recursive: true });
+  // disque monté et reconnu par le panel (fichier repère)
+  writeFileSync(path.join(mnt, 'data', 'astrapanel', '.disque-astrapanel'), '');
   const lsblk = path.join(tmp, 'lsblk.json');
   writeFileSync(lsblk, JSON.stringify(machine(mnt)));
   const before = { ...process.env };
@@ -237,4 +240,114 @@ test('Stockage : liste, formatage demandé au service root, emplacement des appl
   await ctx.request('POST', '/api/auth/login', { body: { username: 'bob', password: 'motdepasse123' } });
   assert.equal((await ctx.request('GET', '/api/disks')).status, 403);
   assert.equal((await ctx.request('POST', `/api/apps/${old.id}/move`, { body: { base: null } })).status, 403);
+});
+
+test('disque débranché : applications en pause, reprise, dossier retrouvé ailleurs, remontage au même endroit', async (t) => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'astra-unplug-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const ssd = path.join(tmp, 'mnt', 'ssd');
+  const base = path.join(ssd, 'astrapanel', 'apps');
+  mkdirSync(base, { recursive: true });
+  writeFileSync(path.join(ssd, 'astrapanel', '.disque-astrapanel'), '');
+  const ctx = await startTestPanel();
+  t.after(() => ctx.close());
+  await ctx.setupAdmin();
+  const { apps } = ctx.panel;
+  ctx.panel.store.data.settings.appDirs.bots = base;
+  apps.dataMounts = async () => [];
+  const remounts = [];
+  apps.onStorageMissing = (root) => remounts.push(root);
+
+  let res = await ctx.request('POST', '/api/apps', { body: { name: 'Bot SSD', type: 'bot', source: 'empty', startCommand: 'node -e "setInterval(() => {}, 1000)"' } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const id = res.data.app.id;
+  assert.equal(res.data.app.dir, path.join(base, id));
+  await ctx.request('POST', `/api/apps/${id}/start`);
+  await waitFor(() => apps.rt(id).status === 'running');
+
+  // SSD débranché : l'application est arrêtée et en pause (elle reste « démarrée » pour reprendre)
+  renameSync(ssd, path.join(tmp, 'mnt', 'ailleurs'));
+  await apps.checkStorage();
+  await waitFor(() => !apps.rt(id).child);
+  res = await ctx.request('GET', `/api/apps/${id}`);
+  assert.deepEqual(res.data.runtime.paused, { reason: 'disk', root: ssd });
+  assert.equal(res.data.desired, 'running');
+  assert.deepEqual(remounts, [ssd], 'remontage demandé');
+  // rien ne recrée le dossier à la place du disque : démarrage, tâches, fichiers, nouvelle application refusés
+  for (const [method, url, body] of [
+    ['POST', `/api/apps/${id}/start`],
+    ['POST', `/api/apps/${id}/tasks/install`, {}],
+    ['GET', `/api/apps/${id}/files?path=`],
+    ['POST', '/api/apps', { name: 'Autre bot', type: 'bot', source: 'empty' }],
+  ]) {
+    res = await ctx.request(method, url, body ? { body } : {});
+    assert.equal(res.status, 409, `${method} ${url}`);
+    assert.match(res.data.error, /n’est pas branché/);
+  }
+  assert.ok(!existsSync(ssd), 'aucun dossier recréé');
+  assert.ok(apps.logsFor(id).lines.some((l) => l.m.includes('⏸ Disque absent')));
+
+  // rebranché au même endroit : fin de la pause, l'application redémarre
+  renameSync(path.join(tmp, 'mnt', 'ailleurs'), ssd);
+  await apps.checkStorage();
+  await waitFor(() => apps.rt(id).status === 'running');
+  assert.equal(apps.rt(id).paused, null);
+
+  // débranché, puis remonté ailleurs (autre point de montage) : dossier retrouvé, application rattachée et relancée
+  renameSync(ssd, path.join(tmp, 'mnt', 'ailleurs'));
+  await apps.checkStorage();
+  await waitFor(() => !apps.rt(id).child);
+  const ssd2 = path.join(tmp, 'mnt', 'ssd-2');
+  renameSync(path.join(tmp, 'mnt', 'ailleurs'), ssd2);
+  apps.dataMounts = async () => [ssd2];
+  await apps.checkStorage();
+  await waitFor(() => apps.rt(id).status === 'running');
+  assert.equal(apps.get(id).base, path.join(ssd2, 'astrapanel', 'apps'));
+  assert.ok(apps.logsFor(id).lines.some((l) => l.m.includes('Dossier de l’application retrouvé')));
+  await ctx.request('POST', `/api/apps/${id}/stop`);
+});
+
+test('outil root : un disque rebranché est remonté à son ancien point de montage', async (t) => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'astra-remount-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const mountRoot = path.join(tmp, 'astrapanel');
+  const old = path.join(mountRoot, 'ssd');
+  // l'ancien point de montage n'est plus vide (fichiers écrits pendant que le disque était débranché)
+  mkdirSync(path.join(old, 'astrapanel', 'apps', 'survie-1234'), { recursive: true });
+  const fstab = path.join(tmp, 'fstab');
+  writeFileSync(fstab, `UUID=aaaa-1111 ${old} ext4 defaults,nofail 0 2\n`);
+  const tree = { blockdevices: [{ name: 'sdb', path: '/dev/sdb', type: 'disk', size: 5e11, tran: 'usb', children: [{ name: 'sdb1', path: '/dev/sdb1', type: 'part', size: 5e11, fstype: 'ext4', label: 'ssd', uuid: 'aaaa-1111', mountpoints: [null] }] }] };
+  const calls = [];
+  const env = {
+    fstab,
+    mountRoot,
+    owner: { uid: process.getuid(), gid: process.getgid() },
+    step: () => {},
+    lsblk: async () => tree,
+    exec: async (cmd, args) => {
+      calls.push([cmd, ...args].join(' '));
+      return { stdout: cmd === 'blkid' ? 'aaaa-1111\n' : '' };
+    },
+  };
+  const r = await handle({ action: 'mount', device: '/dev/sdb1', label: 'ssd' }, env);
+  assert.equal(r.mount, old, 'même point de montage, pas « ssd-2 »');
+  assert.ok(calls.includes(`mount -t ext4 /dev/sdb1 ${old}`));
+  assert.equal(readFileSync(fstab, 'utf8').trim().split('\n').length, 1, 'une seule ligne pour ce disque');
+
+  // le panel demande ce remontage tout seul quand le disque revient
+  const { diskJobs } = await import('../src/routes/disks.js');
+  const dataDir = path.join(tmp, 'data');
+  mkdirSync(dataDir);
+  const lsblk = path.join(tmp, 'lsblk.json');
+  writeFileSync(lsblk, JSON.stringify(tree));
+  Object.assign(process.env, { ASTRA_FSTAB: fstab, ASTRA_LSBLK_JSON: lsblk, ASTRA_DISK_HELPER: '1' });
+  t.after(() => {
+    for (const k of ['ASTRA_FSTAB', 'ASTRA_LSBLK_JSON', 'ASTRA_DISK_HELPER']) delete process.env[k];
+  });
+  const jobs = diskJobs({ dataDir });
+  assert.equal(await jobs.remount(old), true);
+  const request = JSON.parse(readFileSync(path.join(dataDir, 'disk-request'), 'utf8'));
+  assert.deepEqual([request.action, request.device, request.label], ['mount', '/dev/sdb1', 'ssd']);
+  assert.equal(await jobs.remount(old), false, 'une tentative par minute au plus');
+  assert.equal(await jobs.remount(path.join(mountRoot, 'inconnu')), false);
 });

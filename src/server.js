@@ -26,7 +26,7 @@ import { accountRoutes } from './routes/account.js';
 import { appRoutes } from './routes/apps.js';
 import { settingsRoutes } from './routes/settings.js';
 import { portRoutes } from './routes/ports.js';
-import { diskRoutes } from './routes/disks.js';
+import { diskJobs, diskRoutes } from './routes/disks.js';
 import { fileRoutes } from './routes/files.js';
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -55,6 +55,9 @@ export function createPanel(cfg = config) {
   const ports = new PortManager({ store, config: cfg, apps });
   apps.onPortsChange = () => ports.schedule();
   apps.publicPortRange = () => ports.range();
+  // disque d'applications débranché puis rebranché : remonté au même endroit par le service root
+  const disks = diskJobs(cfg);
+  apps.onStorageMissing = (root) => disks.remount(root).catch(() => {});
   const metrics = new Metrics(path.join(cfg.dataDir, 'metrics.json'));
   const appMetrics = new AppMetrics(path.join(cfg.dataDir, 'app-metrics.json'), apps);
   const updater = new Updater({ store, config: cfg });
@@ -66,7 +69,7 @@ export function createPanel(cfg = config) {
   const sftp = new SftpService({ store, config: cfg, auth, apps, audit, publish, ports, tunnel });
 
   const router = new Router();
-  const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp };
+  const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp, diskJobs: disks };
   authRoutes(router, deps);
   accountRoutes(router, deps);
   appRoutes(router, deps);
@@ -184,6 +187,8 @@ async function main() {
     metrics.start();
     appMetrics.start();
     updater.start();
+    // disques des applications : pause si l'un d'eux est absent, reprise à son retour
+    apps.startStorageWatch();
     apps.bootstrap({ systemBoot });
     // ports de la box : détection de l'opérateur au premier lancement, puis redirections tenues à jour
     ports.bootstrap();

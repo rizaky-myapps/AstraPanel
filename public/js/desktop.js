@@ -104,6 +104,9 @@ function allNotifications() {
     if (app.runtime.busy) {
       out.push({ key: `busy:${app.id}`, level: 'info', icon: 'refresh', title: `${app.name} : ${statusOf(app).label}`, text: 'Suivre dans la console', href: `/apps/${app.id}/console` });
     }
+    if (app.runtime.paused) {
+      out.push({ key: `paused:${app.id}:${app.runtime.paused.root}`, level: 'warn', icon: 'disk', title: `${app.name} en pause : disque absent`, text: 'Reprise automatique dès que le disque sera remonté', href: `/apps/${app.id}` });
+    }
     const hook = app.webhookLog?.[0];
     if (hook?.outcome === 'failed' && Date.now() - (hook.doneAt || hook.at) < 24 * 3600_000) {
       out.push({ key: `deploy:${app.id}:${hook.at}`, level: 'err', icon: 'upload', title: `Échec du déploiement de ${app.name}`, text: hook.error || 'Voir l’onglet Déploiement', href: `/apps/${app.id}/deploy` });

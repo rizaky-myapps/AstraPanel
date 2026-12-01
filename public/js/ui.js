@@ -341,8 +341,9 @@ const BUSY = {
 };
 
 export function statusOf(app) {
-  const { status, busy } = app.runtime;
+  const { status, busy, paused } = app.runtime;
   if (busy) return { cls: 'st-busy', label: BUSY[busy] || 'Tâche en cours…' };
+  if (paused) return { cls: 'st-paused', label: 'En pause · disque absent' };
   return { cls: `st-${status}`, label: STATUS[status] || status };
 }
 

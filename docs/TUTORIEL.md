@@ -280,6 +280,13 @@ Le disque du système (celui de `/`, `/boot`, `/home`…) n'est **jamais** propo
 contient des applications. Ces opérations passent par un petit service root installé avec le panel
 (`astrapanel-disk`) : après une mise à jour depuis une ancienne version, il est installé par `sudo astrapanel-update`.
 
+**Disque débranché.** Si le disque d'une application n'est plus là (disque USB débranché, câble qui bouge…), le panel
+le voit en quelques secondes : l'application est **arrêtée et mise en pause** (« En pause · disque absent », une
+notification et un bandeau sur sa page). Rien ne peut alors écrire à la place du disque : ni démarrage, ni
+déploiement, ni fichiers, ni SFTP. Dès que le disque est rebranché, le panel le **remonte au même endroit** (sans rien
+effacer) et l'application **reprend toute seule** (elle redémarre si elle tournait). Si le disque a été monté
+ailleurs entre-temps, le panel y retrouve le dossier de l'application et la rattache.
+
 Ensuite, **Paramètres → Général → Emplacement des applications** choisit, **pour chaque type** (bots, sites, serveurs
 de jeux), le disque où sont créés les dossiers des nouvelles applications. En changeant, le panel propose de
 **déplacer** aussi les applications existantes : chacune est arrêtée pendant la copie, puis relancée ; l'avancement

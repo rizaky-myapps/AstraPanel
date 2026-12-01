@@ -55,6 +55,23 @@ function fstabWithout(text, { uuids = [], mounts = [] }) {
     .replace(/\n*$/, '\n');
 }
 
+// Point de montage déjà inscrit dans /etc/fstab pour ce disque (UUID), dans /mnt/astrapanel, et libre (rien n'y est monté)
+function knownMountPoint(fstab, uuid, root) {
+  for (const line of fstab.split('\n')) {
+    const [spec, mnt] = line.trim().split(/\s+/);
+    if (spec !== `UUID=${uuid}` || !mnt || !mnt.startsWith(`${root}/`) || mnt.includes('..')) continue;
+    try {
+      const a = statSync(mnt);
+      const b = statSync(path.dirname(mnt));
+      if (a.dev !== b.dev) return null; // un autre disque y est monté
+    } catch {
+      // le dossier n'existe plus : il sera recréé
+    }
+    return mnt;
+  }
+  return null;
+}
+
 // Point de montage libre dans /mnt/astrapanel : <nom>, <nom>-2…
 function freeMountPoint(root, label) {
   for (let i = 1; i < 100; i++) {
@@ -144,7 +161,10 @@ async function mountVolume({ device, fstype, label }, env) {
   if (!/^[A-Za-z0-9-]{4,}$/.test(uuid)) throw new DiskError(`${device} : identifiant (UUID) introuvable`);
   env.step('Montage du disque');
   mkdirSync(env.mountRoot, { recursive: true });
-  const mount = freeMountPoint(env.mountRoot, label);
+  // disque déjà connu (rebranché) : remonté exactement au même endroit, pour que les applications le retrouvent,
+  // même si son point de montage n'est plus vide (fichiers écrits pendant qu'il était débranché : cachés)
+  const known = knownMountPoint(readFileSync(env.fstab, 'utf8'), uuid, env.mountRoot);
+  const mount = known || freeMountPoint(env.mountRoot, label);
   mkdirSync(mount, { recursive: true });
   // montage permanent ; « nofail » : la machine démarre même si le disque est débranché
   const fstab = fstabWithout(readFileSync(env.fstab, 'utf8'), { uuids: [uuid], mounts: [mount] });

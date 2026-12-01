@@ -84,6 +84,13 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   Testé avec le client OpenSSH (`test/sftp.test.js`). Domaine pour Internet (`settings.sftp.domain`) : route
   `kind: 'sftp'` du tunnel, enregistrement `A` « DNS uniquement » comme un serveur Minecraft (sans `SRV`), et ligne
   « SFTP du panel » dans la gestion des ports de la box.
+- Disque d'une application débranché : un fichier repère (`<montage>/astrapanel/.disque-astrapanel`, posé par le
+  panel quand le disque est vraiment monté) prouve sa présence. Vérifié toutes les 5 s (`checkStorage`) : sans lui,
+  l'application est arrêtée et mise en pause (`runtime.paused`, `desired` inchangé) ; démarrage, tâches, import,
+  fichiers et SFTP sont refusés (`assertStorage`), pour ne jamais rien écrire sur le point de montage vide. Retour
+  du repère : reprise. Dossier retrouvé sur un autre disque monté (`<montage>/astrapanel/apps/<id>`) : `app.base`
+  corrigé. Disque rebranché (même UUID que dans `/etc/fstab`, pas monté) : remontage demandé au service root, qui
+  réutilise le point de montage inscrit pour cet UUID.
 - Stockage : chaque application est rattachée à la partition dont le point de montage contient son dossier (le plus
   précis) ; d'où les tags Bots / Sites / Serveurs des disques. Jauge du tableau de bord : tous les disques montés
   additionnés (`allDisks`, `src/system.js`).

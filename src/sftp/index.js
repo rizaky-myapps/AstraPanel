@@ -113,7 +113,8 @@ export class SftpService {
       new SshConnection(socket, {
         hostKey: this.key(),
         authenticate: (login, password, ip) => this.authenticate(login, password, ip),
-        openSubsystem: (name, ctx, channel) => (name === 'sftp' && this.apps.find(ctx.app.id) ? sftpSession(this.apps.dir(ctx.app), channel) : null),
+        // le dossier n'est servi que si son disque est là (disque débranché : refusé, pas de dossier vide)
+        openSubsystem: (name, ctx, channel) => (name === 'sftp' && this.apps.find(ctx.app.id) && this.apps.storageReady(ctx.app) ? sftpSession(this.apps.dir(ctx.app), channel) : null),
       });
     });
     // IPv6 et IPv4 ; IPv4 seulement si la machine n'a pas d'IPv6
