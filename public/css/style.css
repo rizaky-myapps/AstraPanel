@@ -7370,3 +7370,96 @@ select option {
 .domain-roots:has(.domain-root) {
   flex: 0 1 auto;
 }
+/* le domaine à configurer, encadré comme un champ (texte fixe quand il n'y en a qu'un) */
+.domain-add {
+  align-items: stretch;
+}
+.domain-add[hidden] {
+  display: none;
+}
+.domain-dot,
+.domain-add [data-add] {
+  align-self: center;
+}
+.domain-root {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--text-soft);
+}
+.sftp-remote {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sftp-remote li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.sftp-remote li > svg {
+  width: 15px;
+  height: 15px;
+  color: var(--accent-fg);
+}
+.sftp-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.sftp-label svg {
+  width: 14px;
+  height: 14px;
+}
+/* Stockage : types d'applications présentes sur un disque */
+.badge.app-tag {
+  gap: 4px;
+}
+.badge.app-tag::before {
+  display: none;
+}
+.badge.app-tag svg {
+  width: 12px;
+  height: 12px;
+}
+.tag-bots {
+  background: rgba(139, 92, 246, 0.16);
+  color: #a78bfa;
+}
+.tag-sites {
+  background: rgba(14, 165, 233, 0.16);
+  color: #38bdf8;
+}
+.tag-servers {
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+}
+:root[data-theme='light'] .tag-bots {
+  color: #7c3aed;
+}
+:root[data-theme='light'] .tag-sites {
+  color: #0284c7;
+}
+:root[data-theme='light'] .tag-servers {
+  color: #16a34a;
+}
+.part-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.part-apps .part-app svg {
+  width: 14px;
+  height: 14px;
+}

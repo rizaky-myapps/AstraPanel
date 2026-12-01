@@ -53,8 +53,20 @@ export function diskRoutes(router, { config, apps }) {
     return status;
   }
 
-  // Applications dont le dossier est sur ce volume (point de montage)
-  const appsOn = (mount) => (mount ? apps.apps.filter((a) => a.base && (a.base === mount || a.base.startsWith(`${mount}/`))) : []);
+  // Partition qui contient le dossier de chaque application : le point de montage le plus précis
+  // (une application dans data/apps est sur la partition de « / » ; une autre sur /mnt/astrapanel/… sur ce disque)
+  function placeApps(disks) {
+    const mounts = disks.flatMap((d) => d.partitions.flatMap((p) => p.mounts.filter((m) => m.startsWith('/')).map((m) => ({ m, p }))));
+    const where = new Map();
+    for (const a of apps.apps) {
+      const dir = apps.dir(a);
+      const best = mounts.filter(({ m }) => m === '/' || dir === m || dir.startsWith(`${m}/`)).sort((x, y) => y.m.length - x.m.length)[0];
+      if (!best) continue;
+      if (!where.has(best.p.path)) where.set(best.p.path, []);
+      where.get(best.p.path).push({ id: a.id, name: a.name, type: a.type });
+    }
+    return where;
+  }
 
   async function submit(request) {
     const current = await job();
@@ -85,9 +97,9 @@ export function diskRoutes(router, { config, apps }) {
       const locations = await appLocations(config, disks);
       // partitions prêtes pour AstraPanel : leur dossier « astrapanel » est accessible en écriture
       const ready = new Set(locations.filter((l) => l.id !== 'default').map((l) => path.dirname(path.dirname(l.path))));
-      const used = (p) => appsOn(p.mount).map((a) => ({ id: a.id, name: a.name }));
+      const where = placeApps(disks);
       return {
-        disks: disks.map((d) => ({ ...d, partitions: d.partitions.map((p) => ({ ...p, ready: ready.has(p.mount), apps: used(p) })) })),
+        disks: disks.map((d) => ({ ...d, partitions: d.partitions.map((p) => ({ ...p, ready: ready.has(p.mount), apps: where.get(p.path) || [] })) })),
         locations,
         helper: helperInstalled(),
         job: await job(),
@@ -108,7 +120,8 @@ export function diskRoutes(router, { config, apps }) {
       const name = (volume || disk).name;
       if (disk.system || !disk.canFormat || (volume && !volume.canFormat)) throw new HttpError(400, `${name} fait partie du disque système : il ne peut pas être formaté`);
       if (confirm !== name) throw new HttpError(400, `Tapez « ${name} » pour confirmer`);
-      const busy = (volume ? [volume] : disk.partitions).flatMap((p) => appsOn(p.mount));
+      const where = placeApps(await listDisks());
+      const busy = (volume ? [volume] : disk.partitions).flatMap((p) => where.get(p.path) || []);
       if (busy.length) throw new HttpError(409, `Ce disque contient le dossier de ${busy.map((a) => `« ${a.name} »`).join(', ')} : déplacez d’abord ces applications (Paramètres → Général)`);
       return { job: await submit({ action: 'format', device, label: cleanLabel(label) }) };
     },

@@ -166,6 +166,7 @@ export function settingsRoutes(router, { store, apps, config, metrics, tunnel, u
       const domain = domains[0] || '';
       const other = domain && apps.apps.find((a) => a.domains?.includes(domain));
       if (other) throw new HttpError(409, `Le domaine ${domain} est déjà utilisé par « ${other.name} »`);
+      if (domain && store.data.settings.sftp?.domain === domain) throw new HttpError(409, `Le domaine ${domain} est déjà utilisé par le SFTP`);
       next.panelDomain = domain;
     }
     if ('portRange' in input) {

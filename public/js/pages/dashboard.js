@@ -91,7 +91,9 @@ function gauges(sys) {
       icon: 'disk',
       pct: clampPct((disk.used / disk.total) * 100),
       value: `${Math.round((disk.used / disk.total) * 100)} %`,
-      detail: `${formatBytes(disk.free)} libres sur ${formatBytes(disk.total)}`,
+      // total de tous les disques de la machine (le détail complet au survol)
+      detail: disk.disks > 1 ? `${formatBytes(disk.total)} · ${disk.disks} disques` : `${formatBytes(disk.free)} libres sur ${formatBytes(disk.total)}`,
+      hint: `${formatBytes(disk.free)} libres sur ${formatBytes(disk.total)}${disk.disks > 1 ? `, ${disk.disks} disques au total` : ''}. Voir ce qui occupe l’espace`,
       href: isAdmin() ? '/storage' : null,
     });
   }
@@ -152,6 +154,7 @@ function updateGauge(el, g, history) {
   el.querySelector('.gauge-value').setAttribute('stroke-dashoffset', (RING_C * (1 - g.pct / 100)).toFixed(2));
   el.querySelector('.gauge-number').textContent = g.value;
   el.querySelector('.gauge-detail').textContent = g.detail;
+  if (g.hint) el.title = g.hint;
   el.setAttribute('aria-label', `${g.label} : ${g.value}, ${g.detail}`);
   const bar = el.querySelector('.dash-bar i');
   if (bar) bar.style.width = `${g.pct}%`;

@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { readdir, readFile, statfs } from 'node:fs/promises';
 import { promisify } from 'node:util';
+import { listMounts } from './storage.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -145,6 +146,20 @@ async function throttling() {
   return value;
 }
 
+// Stockage de la machine : tous les disques montés additionnés (carte SD, SSD, disques USB…), une fois chacun.
+// Sans résultat (système inhabituel) : le disque du dossier de données seulement.
+const diskOf = (device) => /^\/dev\/(nvme\d+n\d+|mmcblk\d+|[a-z]+)/.exec(device)?.[1] || device;
+export async function allDisks(dataDir) {
+  const mounts = (await listMounts().catch(() => [])).filter((m) => m.total > 0);
+  if (!mounts.length) {
+    const one = await disk(dataDir);
+    return one ? { ...one, disks: 1 } : null;
+  }
+  const total = mounts.reduce((sum, m) => sum + m.total, 0);
+  const free = mounts.reduce((sum, m) => sum + m.free, 0);
+  return { total, free, used: total - free, disks: new Set(mounts.map((m) => diskOf(m.device))).size };
+}
+
 export async function disk(dir) {
   try {
     const s = await statfs(dir);
@@ -187,7 +202,7 @@ export async function systemInfo(dataDir) {
     temperature(),
     fanRpm(),
     throttling(),
-    disk(dataDir),
+    allDisks(dataDir),
   ]);
   return {
     hostname: os.hostname(),

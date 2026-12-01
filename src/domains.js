@@ -20,11 +20,14 @@ export function normalizeDomains(input) {
 }
 
 // Un domaine ne peut appartenir qu'à une seule application (ou au panel).
-export function assertDomainsFree(store, domains, exceptAppId = null) {
+export function assertDomainsFree(store, domains, exceptAppId = null, { exceptSftp = false } = {}) {
   const { apps, settings } = store.data;
   for (const domain of domains) {
     if (settings.panelDomain && settings.panelDomain === domain) {
       throw new HttpError(409, `Le domaine ${domain} est déjà utilisé par le panel`);
+    }
+    if (!exceptSftp && settings.sftp?.domain && settings.sftp.domain === domain) {
+      throw new HttpError(409, `Le domaine ${domain} est déjà utilisé par le SFTP`);
     }
     const other = apps.find((a) => a.id !== exceptAppId && a.domains?.includes(domain));
     if (other) throw new HttpError(409, `Le domaine ${domain} est déjà utilisé par « ${other.name} »`);

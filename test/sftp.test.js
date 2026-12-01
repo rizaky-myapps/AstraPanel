@@ -220,3 +220,90 @@ test('SFTP : connexion avec le client OpenSSH, droits des comptes, réglages', {
   res = await ctx.request('PATCH', '/api/sftp', { body: { enabled: false } });
   assert.equal(res.data.running, false);
 });
+
+test('SFTP avec un domaine : DNS uniquement vers la box, port ouvert, conflits, plage de ports', async (t) => {
+  const http = await import('node:http');
+  const ACC = 'c'.repeat(32);
+  let records = [];
+  let nextId = 1;
+  const cf = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d)).on('end', () => {
+      const url = new URL(req.url, 'http://x');
+      const p = url.pathname;
+      const send = (result) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, errors: [], result }));
+      };
+      if (p === '/zones') return send([{ id: 'z1', name: 'monsite.fr', status: 'active', account: { id: ACC, name: 'Compte' } }]);
+      if (p.endsWith('/configurations')) return send({});
+      const one = /^\/zones\/z1\/dns_records\/(.+)$/.exec(p);
+      if (one && req.method === 'DELETE') {
+        records = records.filter((r) => r.id !== one[1]);
+        return send({ id: one[1] });
+      }
+      if (one && req.method === 'PUT') {
+        records = records.map((r) => (r.id === one[1] ? { id: r.id, ...JSON.parse(body) } : r));
+        return send({});
+      }
+      if (p === '/zones/z1/dns_records' && req.method === 'POST') {
+        const r = { id: `r${nextId++}`, ...JSON.parse(body) };
+        records.push(r);
+        return send(r);
+      }
+      if (p === '/zones/z1/dns_records') return send(records.filter((r) => !url.searchParams.get('name') || r.name === url.searchParams.get('name')));
+      res.writeHead(404);
+      res.end('{}');
+    });
+  });
+  const ipServer = http.createServer((req, res) => res.end('ip=203.0.113.7\n'));
+  await Promise.all([new Promise((r) => cf.listen(0, '127.0.0.1', r)), new Promise((r) => ipServer.listen(0, '127.0.0.1', r))]);
+  Object.assign(process.env, { ASTRA_CLOUDFLARE_API: `http://127.0.0.1:${cf.address().port}`, ASTRA_PUBLIC_IP_URL: `http://127.0.0.1:${ipServer.address().port}/` });
+  const ctx = await startTestPanel();
+  t.after(async () => {
+    delete process.env.ASTRA_CLOUDFLARE_API;
+    delete process.env.ASTRA_PUBLIC_IP_URL;
+    await ctx.close();
+    cf.close();
+    ipServer.close();
+  });
+  await ctx.setupAdmin();
+  ctx.panel.tunnel.save({ mode: 'api', enabled: true, api: { apiToken: 'jeton-valide-0123456789abcdef', accountId: ACC, accountName: 'Compte', tunnelId: 'tunnel-1', tunnelName: 't', tunnelToken: '' } });
+  ctx.panel.store.data.settings.sftp.port = 50222;
+  const mine = () => records.filter((r) => r.comment === 'Géré par AstraPanel').map((r) => [r.type, r.name, r.content, r.proxied]);
+
+  // domaine : enregistrement A « DNS uniquement » vers l'IP publique, sans SRV ; port SFTP à ouvrir sur la box
+  let res = await ctx.request('PATCH', '/api/sftp', { body: { domain: 'sftp.monsite.fr' } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.domain, 'sftp.monsite.fr');
+  assert.equal(res.data.tunnel?.ok, true, JSON.stringify(res.data.tunnel));
+  assert.deepEqual(mine(), [['A', 'sftp.monsite.fr', '203.0.113.7', false]]);
+  assert.equal(res.data.dns.status, 'ok');
+  const entry = ctx.panel.ports.desired().find((e) => e.key === 'sftp');
+  assert.deepEqual(entry.mappings, [{ proto: 'tcp', port: 50222, lanPort: 50222 }]);
+  assert.equal((await ctx.request('GET', '/api/tunnel')).data.lastSync.routes.find((r) => r.hostname === 'sftp.monsite.fr').kind, 'sftp');
+
+  // un seul usage par domaine : ni une application, ni le panel ne peuvent prendre celui du SFTP (et inversement)
+  res = await ctx.request('POST', '/api/apps', { body: { name: 'Site', type: 'static', source: 'empty', domains: 'sftp.monsite.fr' } });
+  assert.equal(res.status, 409);
+  assert.match(res.data.error, /utilisé par le SFTP/);
+  assert.equal((await ctx.request('PATCH', '/api/settings', { body: { panelDomain: 'sftp.monsite.fr' } })).status, 409);
+  await ctx.request('POST', '/api/apps', { body: { name: 'Blog', type: 'static', source: 'empty', domains: 'blog.monsite.fr' } });
+  assert.equal((await ctx.request('PATCH', '/api/sftp', { body: { domain: 'blog.monsite.fr' } })).status, 409);
+  assert.equal((await ctx.request('PATCH', '/api/sftp', { body: { domain: 'a.monsite.fr, b.monsite.fr' } })).status, 400);
+
+  // IPv4 partagée : un port hors de la plage de la box est refusé dès qu'un domaine est réglé
+  ctx.panel.store.data.settings.ports.portRange = [49152, 65535];
+  res = await ctx.request('PATCH', '/api/sftp', { body: { port: 2022 } });
+  assert.equal(res.status, 400);
+  assert.match(res.data.error, /49152 à 65535/);
+
+  // domaine retiré : l'enregistrement disparaît, le port n'est plus à ouvrir
+  res = await ctx.request('PATCH', '/api/sftp', { body: { domain: '' } });
+  assert.equal(res.status, 200);
+  assert.ok(!records.some((r) => r.name === 'sftp.monsite.fr'));
+  assert.ok(records.some((r) => r.name === 'blog.monsite.fr'), 'le site garde son domaine');
+  assert.equal(ctx.panel.ports.desired().some((e) => e.key === 'sftp'), false);
+  // sans domaine, le port n'a pas à être dans la plage (réseau local)
+  assert.equal((await ctx.request('PATCH', '/api/sftp', { body: { port: 2022 } })).status, 200);
+});

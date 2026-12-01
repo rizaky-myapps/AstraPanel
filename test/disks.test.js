@@ -204,6 +204,12 @@ test('Stockage : liste, formatage demandé au service root, emplacement des appl
   assert.equal(res.data.app.dir, path.join(dataLoc, res.data.app.id));
   assert.ok(existsSync(res.data.app.dir));
 
+  // chaque application est rangée sur la partition qui contient son dossier (types : tags des disques)
+  res = await ctx.request('GET', '/api/disks');
+  const part = (disk, name) => res.data.disks.find((d) => d.name === disk).partitions.find((p) => p.name === name);
+  assert.deepEqual(part('mmcblk0', 'mmcblk0p2').apps.map((a) => [a.name, a.type]), [['Ancien bot', 'bot']]);
+  assert.deepEqual(part('sdc', 'sdc2').apps.map((a) => [a.name, a.type]), [['Nouveau bot', 'bot']]);
+
   // le disque contient maintenant une application : il ne peut plus être formaté
   res = await ctx.request('POST', '/api/disks/format', { body: { device: '/dev/sdc2', confirm: 'sdc2' } });
   assert.equal(res.status, 409);

@@ -36,7 +36,8 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
     const roots = new Set(zoneCache.names);
     // un utilisateur ne voit que les domaines de ses applications (un administrateur : tous, et celui du panel)
     const mine = user?.role === 'admin' ? apps.apps : apps.apps.filter((a) => apps.canAccess(user, a));
-    const used = [...mine.flatMap((a) => a.domains || []), user?.role === 'admin' ? store.data.settings.panelDomain : ''].filter(Boolean);
+    const admin = user?.role === 'admin';
+    const used = [...mine.flatMap((a) => a.domains || []), admin ? store.data.settings.panelDomain : '', admin ? store.data.settings.sftp?.domain : ''].filter(Boolean);
     for (const d of used) {
       const zone = zoneCache.names.find((z) => d === z || d.endsWith(`.${z}`));
       roots.add(zone || d.split('.').slice(-2).join('.'));

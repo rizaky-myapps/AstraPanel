@@ -221,8 +221,8 @@ Le **tableau de bord** (adresse `/home`) est le bureau lui-même, sans fenêtre 
 d'écran :
 
 - en haut, l'**horloge** et la **date**, en grand ;
-- quatre **jauges** en direct : processeur, mémoire, stockage et température (avec la vitesse du ventilateur quand la
-  machine la fournit). Sous chacune, une **mini-courbe** montre les 30 dernières minutes (une barre pour le
+- quatre **jauges** en direct : processeur, mémoire, stockage (le **total de tous les disques** de la machine, et
+  leur nombre ; la place libre au survol) et température (avec la vitesse du ventilateur quand la machine la fournit). Sous chacune, une **mini-courbe** montre les 30 dernières minutes (une barre pour le
   stockage). Une jauge passe à l'orange puis au rouge quand la valeur devient élevée. Une sous-tension (alimentation
   insuffisante) ou un processeur bridé par la chaleur sont signalés par une notification (cloche de la barre du haut) ;
 - le bloc **Applications** : une carte par application, avec son état (en ligne, arrêtée, plantée…), son domaine ou
@@ -234,8 +234,8 @@ d'écran :
   **1 h, 12 h, 24 h, 3 j ou 7 j**. Survolez une courbe pour lire la valeur à un instant donné. L'historique se
   remplit au fil du temps (il est conservé 7 jours) ;
 - un clic sur la jauge **Stockage** (administrateurs) ouvre l'onglet **Stockage** : **tous les disques** de la
-  machine (carte SD, SSD, disque dur, disque USB…), avec leur taille, leur occupation et leurs badges (**Système**,
-  **À formater**, **AstraPanel** s'il contient des applications). **Double-cliquez** sur un disque (un simple appui
+  machine (carte SD, SSD, disque dur, disque USB…), avec leur taille, leur occupation et leurs badges : **Système**,
+  **À formater**, et le **type des applications** qu'il contient (**Bots**, **Sites**, **Serveurs**, avec leur nombre). **Double-cliquez** sur un disque (un simple appui
   sur téléphone) pour voir ses **partitions** : système de fichiers, point de montage, place utilisée, applications
   qui y sont. Double-cliquez sur une partition montée (ou **Contenu**) pour voir ses dossiers et fichiers **triés du
   plus lourd au plus léger** et trouver ce qui prend de la place (les `node_modules`, les journaux, une vieille
@@ -528,8 +528,16 @@ commande `sftp` :
   celle du bouton **SFTP**.
 
 **Paramètres → Général → SFTP** (administrateurs) l'active ou le désactive, change le **port** (2022 par défaut) et
-l'**adresse affichée** (vide : l'adresse de la machine sur le réseau local). Depuis Internet, ouvrez ce port dans
-**Gestion de PORT** : le tunnel Cloudflare ne transporte pas le SFTP.
+l'**adresse sur le réseau local** (vide : l'adresse IP de la machine).
+
+**SFTP depuis Internet** (quand on n'est pas sur le réseau de la machine) : dans **Nom de domaine (Internet)**, tapez
+un sous-domaine (`sftp`), choisissez le domaine, puis **+**. Le tunnel Cloudflare ne transporte pas le SFTP : comme
+pour un serveur de jeux, le domaine pointe directement sur l'adresse IP publique de votre box (enregistrement `A`
+« DNS uniquement », créé et tenu à jour par le panel si le tunnel est **géré depuis le panel** ; sinon, la carte
+indique l'enregistrement à créer), et le port SFTP est ouvert dans la box par **Gestion de PORT** (ligne « SFTP du
+panel »). La carte affiche où en sont le DNS et la box ; le bouton **SFTP** des applications donne alors deux
+adresses : **depuis Internet** et **sur le réseau local**. Avec une IPv4 partagée (Free), le port SFTP doit être dans
+la plage de la box (par exemple 49152 à 65535).
 
 ## 11. Mettre vos sites en ligne sur Internet
 

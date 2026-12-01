@@ -8,7 +8,8 @@ const DEFAULT_SETTINGS = {
   // emplacement des dossiers des nouvelles applications, par type (null : data/apps du panel)
   appDirs: { bots: null, sites: null, servers: null },
   // serveur SFTP du panel (une adresse par application) ; host : adresse affichée (vide : celle du navigateur)
-  sftp: { enabled: true, port: 2022, host: '' },
+  // domain : nom de domaine pour s'y connecter depuis Internet (« DNS uniquement » vers la box, port ouvert)
+  sftp: { enabled: true, port: 2022, host: '', domain: '' },
   // Tunnel Cloudflare : « token » = géré depuis le site Cloudflare, « api » = géré depuis le panel
   tunnel: {
     enabled: false,

@@ -20,12 +20,13 @@ function loadRoots() {
 
 const list = (value) => (Array.isArray(value) ? value : String(value || '').split(/[\s,]+/)).map((d) => d.trim().toLowerCase()).filter(Boolean);
 
-export function domainPickerHTML(value, { placeholder = 'sous-domaine' } = {}) {
+// max : nombre de domaines possibles (1 pour le SFTP) ; une fois atteint, la ligne d'ajout disparaît
+export function domainPickerHTML(value, { placeholder = 'sous-domaine', max = MAX } = {}) {
   const domains = list(value);
-  return html`<div class="domain-picker" data-placeholder="${placeholder}">
+  return html`<div class="domain-picker" data-placeholder="${placeholder}" data-max="${max}">
     <input type="hidden" name="domains" value="${domains.join(',')}" />
     <div class="domain-chips">${chipsHTML(domains)}</div>
-    <div class="domain-add">
+    <div class="domain-add" ${domains.length >= max ? 'hidden' : ''}>
       <input type="text" class="mono" data-sub placeholder="${placeholder}" aria-label="Sous-domaine (obligatoire)" spellcheck="false" autocomplete="off" />
       <span class="domain-dot">.</span>
       <span class="domain-roots" data-roots><span class="spinner sm"></span></span>
@@ -48,9 +49,11 @@ export async function mountDomainPicker(box, value = null) {
   const sub = box.querySelector('[data-sub]');
   const error = box.querySelector('[data-error]');
   let domains = value ? list(value) : list(hidden.value);
+  const max = Number(box.dataset.max) || MAX;
   const draw = () => {
     hidden.value = domains.join(',');
     setHTML(box.querySelector('.domain-chips'), chipsHTML(domains));
+    box.querySelector('.domain-add').hidden = domains.length >= max;
   };
   const changed = () => {
     draw();
@@ -89,11 +92,11 @@ export async function mountDomainPicker(box, value = null) {
     const domain = `${s}.${root}`;
     if (domain.length > 253) return (error.textContent = 'Nom de domaine trop long');
     if (domains.includes(domain)) return (error.textContent = `${domain} est déjà ajouté`);
-    if (domains.length >= MAX) return (error.textContent = `${MAX} domaines au maximum`);
+    if (domains.length >= max) return (error.textContent = max === 1 ? 'Un seul domaine : retirez d’abord celui-ci' : `${max} domaines au maximum`);
     domains.push(domain);
     sub.value = '';
     changed();
-    sub.focus();
+    if (domains.length < max) sub.focus();
   };
   box.querySelector('[data-add]').addEventListener('click', add);
   // Entrée dans le champ : ajoute le domaine (sans envoyer le formulaire)

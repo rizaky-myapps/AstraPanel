@@ -1,7 +1,7 @@
 import { api, qs } from '../api.js';
 import { isAdmin } from '../state.js';
 import { navigate } from '../router.js';
-import { $, formatBytes, formatDate, html, icon, modal, pageHero, setHTML, tip, toast } from '../ui.js';
+import { $, APP_GROUPS, appGroup, formatBytes, formatDate, html, icon, modal, pageHero, setHTML, tip, toast } from '../ui.js';
 
 // Onglet Stockage : les disques de la machine (double-clic pour ouvrir), leurs partitions, puis le contenu d'une
 // partition montée (dossiers et fichiers du plus lourd au plus léger). Formatage et montage passent par le service
@@ -38,6 +38,13 @@ function diskUsage(disk) {
   const mounted = disk.partitions.filter((p) => p.total);
   if (!mounted.length) return null;
   return { used: mounted.reduce((s, p) => s + (p.used || 0), 0), total: mounted.reduce((s, p) => s + p.total, 0) };
+}
+// Types d'applications présentes sur un disque (Bots, Sites, Serveurs), avec leur nombre
+function appTags(disk) {
+  const all = disk.partitions.flatMap((p) => p.apps || []);
+  return APP_GROUPS.map((g) => ({ g, n: all.filter((a) => appGroup(a) === g).length }))
+    .filter((x) => x.n)
+    .map(({ g, n }) => html`<span class="badge app-tag tag-${g.id}" title="${n} application${n > 1 ? 's' : ''} : ${g.label.toLowerCase()}">${icon(g.icon)} ${g.label} · ${n}</span>`);
 }
 const needsFormat = (disk) => disk.blank || disk.partitions.some((p) => p.state === 'empty' || p.state === 'foreign' || p.state === 'mounted-foreign');
 const diskTitle = (disk) => disk.model || KIND[disk.kind]?.[1] || disk.name;
@@ -110,7 +117,7 @@ async function disksView(root, page) {
         ? info.disks.map((d) => {
             const [ic, kindLabel] = KIND[d.kind] || KIND.hdd;
             const usage = diskUsage(d);
-            const astra = d.partitions.some((p) => p.apps?.length);
+
             return html`<div class="card disk-card" role="button" tabindex="0" data-disk="${d.name}" title="Double-cliquez pour ouvrir">
               <div class="disk-card-head">
                 <span class="disk-icon kind-${d.kind}">${icon(ic)}</span>
@@ -121,7 +128,7 @@ async function disksView(root, page) {
               <div class="disk-badges">
                 ${d.system ? html`<span class="badge st-busy">Système</span>` : ''}
                 ${needsFormat(d) && !d.system ? html`<span class="badge st-restarting">À formater</span>` : ''}
-                ${astra ? html`<span class="badge st-running">AstraPanel</span>` : ''}
+                ${appTags(d)}
                 <span class="badge plain">${d.partitions.length} partition${d.partitions.length > 1 ? 's' : ''}</span>
               </div>
             </div>`;
@@ -168,7 +175,7 @@ async function diskView(root, page, name) {
         <span class="badge ${cls}">${label}</span>
       </div>
       ${usage}
-      ${p.apps?.length ? html`<div class="part-apps">${icon('box')} ${p.apps.map((a) => html`<a href="/apps/${a.id}">${a.name}</a>`)}</div>` : ''}
+      ${p.apps?.length ? html`<div class="part-apps">${p.apps.map((a) => html`<a class="part-app" href="/apps/${a.id}">${icon(appGroup(a).icon)} ${a.name}</a>`)}</div>` : ''}
       <div class="part-actions">
         ${p.mount ? html`<a class="btn btn-sm" href="${storageHref(p.mount)}">${icon('folder')} Contenu</a>` : ''}
         ${p.state === 'unmounted' && p.canMount ? html`<button class="btn btn-sm btn-primary" data-mount-dev="${p.path}" data-label="${p.label || ''}">${icon('link')} Monter</button>` : ''}
@@ -187,7 +194,7 @@ async function diskView(root, page, name) {
           tone: 'blue',
           title: diskTitle(disk),
           info: 'Les partitions de ce disque. Double-cliquez sur une partition montée pour voir son contenu. « Formater » efface tout et prépare la partition (ou le disque entier) au format Linux ext4, montée automatiquement à chaque démarrage dans /mnt/astrapanel.',
-          meta: html`<span>${kindLabel}</span><span class="mono">${disk.path}</span><span>${formatBytes(disk.size)}</span>${disk.system ? html`<span class="badge st-busy">Système</span>` : ''}`,
+          meta: html`<span>${kindLabel}</span><span class="mono">${disk.path}</span><span>${formatBytes(disk.size)}</span>${disk.system ? html`<span class="badge st-busy">Système</span>` : ''}${appTags(disk)}`,
           actions: disk.canFormat && !disk.system ? html`<button class="btn btn-danger btn-sm" data-format="${disk.path}" data-name="${disk.name}">${icon('refresh')} Formater le disque</button>` : '',
         })}
         <div id="disk-job"></div>

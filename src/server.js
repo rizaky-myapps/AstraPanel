@@ -63,7 +63,7 @@ export function createPanel(cfg = config) {
   updater.onAutoUpdate = (version) => audit.record({ category: 'panel', label: 'Mise à jour automatique du panel lancée', detail: `vers la version ${version}` });
   const hardware = new Hardware({ config: cfg });
   // accès SFTP au dossier de chaque application (démarré avec le panel)
-  const sftp = new SftpService({ store, config: cfg, auth, apps, audit });
+  const sftp = new SftpService({ store, config: cfg, auth, apps, audit, publish, ports, tunnel });
 
   const router = new Router();
   const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp };

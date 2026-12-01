@@ -197,6 +197,10 @@ jour tout seul. Il reste à **ouvrir le port** du serveur vers la machine dans v
 **Paramètres → Gestion de PORT** (API Freebox ou UPnP), sinon à la main (rubrique NAT / redirection de ports). Le
 guide affiché dans l'onglet **Paramètres** du serveur indique où en est le port et l'adresse de la machine. Dans le tableau des domaines, ces domaines apparaissent avec la mention **Minecraft · DNS uniquement**.
 
+Même chose pour le **SFTP** du panel (**Paramètres → Général → SFTP → Nom de domaine**, par exemple
+`sftp.monsite.fr`) : un enregistrement `A` « DNS uniquement » vers la box, sans `SRV`, affiché **SFTP · DNS
+uniquement** dans le tableau des domaines.
+
 ## 6. Mode B : tunnel géré depuis le site Cloudflare
 
 Dans ce mode, vous créez le tunnel et ses routes vous-même sur le site de Cloudflare ; le panel se contente de faire

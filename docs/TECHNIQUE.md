@@ -81,7 +81,12 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
 - SFTP (`src/sftp/`) : serveur SSH écrit avec `node:crypto` (curve25519-sha256, clé d'hôte ed25519 dans
   `data/sftp_host_ed25519.pem`, aes-gcm ou aes-ctr + hmac-sha2), mot de passe du compte, identifiant
   `pseudo.application`, SFTP v3 limité au dossier de l'application (`resolveInside`, liens symboliques non créés).
-  Testé avec le client OpenSSH (`test/sftp.test.js`).
+  Testé avec le client OpenSSH (`test/sftp.test.js`). Domaine pour Internet (`settings.sftp.domain`) : route
+  `kind: 'sftp'` du tunnel, enregistrement `A` « DNS uniquement » comme un serveur Minecraft (sans `SRV`), et ligne
+  « SFTP du panel » dans la gestion des ports de la box.
+- Stockage : chaque application est rattachée à la partition dont le point de montage contient son dossier (le plus
+  précis) ; d'où les tags Bots / Sites / Serveurs des disques. Jauge du tableau de bord : tous les disques montés
+  additionnés (`allDisks`, `src/system.js`).
 - Domaines des applications : `GET /api/domains` propose les zones Cloudflare (mode « Géré depuis le panel ») et les
   domaines déjà utilisés ; l'interface compose sous-domaine + domaine (`public/js/domain-picker.js`).
 - Liste des applications : rangée par catégorie (`APP_GROUPS` dans `public/js/ui.js` : bots, sites, serveurs), puis

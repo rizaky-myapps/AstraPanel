@@ -3,6 +3,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { HttpError } from '../http/util.js';
+import { assertDomainsFree, normalizeDomains } from '../domains.js';
 import { SshConnection, hostKeyInfo } from './ssh.js';
 import { sftpSession } from './sftp.js';
 import { firstLanIpv4 } from '../nat/lan.js';
@@ -24,8 +25,9 @@ export function parseLogin(login) {
 }
 
 export class SftpService {
-  constructor({ store, config, auth, apps, audit }) {
-    Object.assign(this, { store, config, auth, apps, audit });
+  // publish : synchronisation Cloudflare (domaine du SFTP) ; ports : ouverture du port sur la box ; tunnel : état DNS
+  constructor({ store, config, auth, apps, audit, publish = null, ports = null, tunnel = null }) {
+    Object.assign(this, { store, config, auth, apps, audit, publish, ports, tunnel });
     this.server = null;
     this.error = null;
     this.connections = new Set();
@@ -61,6 +63,21 @@ export class SftpService {
       fingerprint: hostKeyInfo(this.key()).fingerprint,
       // adresse de la machine sur le réseau local : proposée quand aucune adresse n'est réglée
       lanIp: firstLanIpv4(),
+      // domaine pour se connecter depuis Internet : enregistrement « DNS uniquement » vers la box + port ouvert
+      domain: s.domain || '',
+      ...(s.domain ? this.remote() : {}),
+    };
+  }
+
+  // Où en est l'accès depuis Internet : enregistrement DNS (Cloudflare) et port ouvert sur la box
+  remote() {
+    const cf = this.store.data.settings.tunnel;
+    const dnsAuto = Boolean(cf.mode === 'api' && cf.api?.apiToken && cf.api?.accountId);
+    const route = this.tunnel?.lastSync?.routes?.find((r) => r.hostname === this.settings.domain);
+    const port = this.ports?.state?.routes?.find((r) => r.key === 'sftp');
+    return {
+      dns: dnsAuto ? { auto: true, status: route?.status || null, message: route?.message || '' } : { auto: false, publicIp: this.tunnel?.publicIp || null },
+      portForward: this.ports ? { enabled: this.ports.settings.enabled, method: this.ports.method(), status: port?.status || null, message: port?.message || '' } : null,
     };
   }
 
@@ -141,9 +158,29 @@ export class SftpService {
       if (host && !HOST_RE.test(host) && !IPV6_RE.test(host)) throw new HttpError(400, 'Adresse invalide (nom de domaine ou adresse IP)');
       next.host = host;
     }
+    // domaine pour Internet (un seul), libre : ni une application ni le panel ne l'utilisent
+    if ('domain' in input) {
+      const domains = normalizeDomains(input.domain);
+      if (domains.length > 1) throw new HttpError(400, 'Un seul domaine pour le SFTP');
+      if (domains[0]?.startsWith('*.')) throw new HttpError(400, 'Domaine invalide pour le SFTP');
+      if (domains[0]) assertDomainsFree(this.store, domains, null, { exceptSftp: true });
+      next.domain = domains[0] || '';
+    }
+    // joignable depuis Internet : le port doit être dans la plage que la box sait ouvrir (IPv4 partagée)
+    const range = next.domain ? this.ports?.range() : null;
+    if (range && (next.port < range[0] || next.port > range[1])) {
+      throw new HttpError(400, `Le port ${next.port} n’est pas joignable depuis Internet : votre box (IPv4 partagée) n’ouvre que les ports ${range[0]} à ${range[1]}. Choisissez un port SFTP dans cette plage.`);
+    }
+    const before = { ...s };
     this.store.data.settings.sftp = next;
     this.store.save();
     await this.start();
-    return this.status();
+    // domaine ou port changé : enregistrement DNS et port de la box mis à jour
+    let routing = {};
+    if (before.domain !== next.domain || before.port !== next.port || before.enabled !== next.enabled) {
+      this.ports?.schedule();
+      if (this.publish && (before.domain || next.domain)) routing = await this.publish();
+    }
+    return { ...this.status(), ...routing };
   }
 }

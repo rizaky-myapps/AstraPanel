@@ -135,7 +135,7 @@ export class PortManager {
     }
     if ('skip' in input) {
       if (!Array.isArray(input.skip) || input.skip.some((id) => typeof id !== 'string')) throw new HttpError(400, 'Liste invalide');
-      s.skip = [...new Set(input.skip)].filter((id) => this.apps.find(id));
+      s.skip = [...new Set(input.skip)].filter((id) => id === 'sftp' || this.apps.find(id));
     }
     this.store.save();
     // le panel ne gère plus les ports de la même façon : il retire les redirections qu'il avait créées
@@ -277,7 +277,10 @@ export class PortManager {
       open: true,
       mappings: (r.proto === 'both' ? ['tcp', 'udp'] : [r.proto]).map((proto) => ({ proto, port: r.port, lanPort: r.lanPort })),
     }));
-    return [...games, ...custom];
+    // SFTP du panel avec un domaine : joignable depuis Internet, son port est ouvert (sauf s'il est fermé ici)
+    const sftp = this.store.data.settings.sftp;
+    const sftpEntry = sftp?.enabled && sftp.domain ? [{ key: 'sftp', label: 'SFTP du panel', kind: 'sftp', open: !s.skip.includes('sftp'), mappings: [{ proto: 'tcp', port: sftp.port, lanPort: sftp.port }] }] : [];
+    return [...games, ...sftpEntry, ...custom];
   }
 
   // Accès à la box selon la méthode : liste des redirections, ajout, modification, suppression
@@ -403,7 +406,8 @@ export class PortManager {
           const m = { ...m0, description: comment(e.label) };
           if (!this.inRange(m.port)) {
             status = 'error';
-            message = `${this.rangeError(m.port)}. ${e.kind === 'game' ? 'Donnez-lui un port de cette plage' : 'Retirez-la et ajoutez-la avec un port de cette plage'}, ou demandez une IPv4 « full-stack » (gratuite) dans votre espace abonné Free.`;
+            const fix = { game: 'Donnez-lui un port de cette plage', sftp: 'Changez le port du SFTP (Paramètres → Général)' }[e.kind] || 'Retirez-la et ajoutez-la avec un port de cette plage';
+            message = `${this.rangeError(m.port)}. ${fix}, ou demandez une IPv4 « full-stack » (gratuite) dans votre espace abonné Free.`;
             extra.outOfRange = true;
             continue;
           }

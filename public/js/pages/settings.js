@@ -27,6 +27,7 @@ import {
   withBusy,
 } from '../ui.js';
 import { renderAnsi } from '../ansi.js';
+import { domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
 import { refreshRoute } from '../router.js';
 
 // Onglets des paramètres (administrateurs), dans cet ordre. « Mon compte » n'est pas dans la barre :
@@ -1130,10 +1131,13 @@ async function tunnelTab(el, page) {
               ? status.routes.map((r) => {
                   const s = synced.get(r.hostname);
                   const [cls, label] = s ? STATUS[s.status] || ['', s.status] : ['', 'À synchroniser'];
-                  const mc = r.kind === 'minecraft';
+                  const sftpRoute = r.kind === 'sftp';
+                  const mc = r.kind === 'minecraft' || sftpRoute; // « DNS uniquement », vers la box
                   return html`<tr>
                     <td>${mc ? html`<b>${r.hostname}</b>` : html`<a href="https://${r.hostname}" target="_blank" rel="noopener">${r.hostname}</a>`}<div class="hint">${r.label}</div></td>
-                    <td class="hide-sm">${mc
+                    <td class="hide-sm">${sftpRoute
+                      ? html`<span class="route-mc">${icon('server')} SFTP ${tip(html`Le tunnel ne transporte pas le SFTP : le domaine pointe directement sur l'adresse IP publique de la box (enregistrement A « DNS uniquement », tenu à jour si elle change). Le port TCP ${r.port} doit aussi être ouvert dans la box, vers cette machine : onglet <b>Gestion de PORT</b>.`)}</span><div class="hint">DNS uniquement · port ${r.port}</div>`
+                      : mc
                       ? html`<span class="route-mc">${icon('cube')} Minecraft ${tip(html`Le tunnel ne transporte pas Minecraft : le domaine pointe directement sur l'adresse IP publique de la box (enregistrement A « DNS uniquement », tenu à jour si elle change)${r.port !== 25565 ? html`, plus un enregistrement SRV pour le port ${r.port}` : ''}. Le port TCP ${r.port} doit aussi être ouvert dans la box, vers cette machine : onglet <b>Gestion de PORT</b>.`)}</span><div class="hint">DNS uniquement · port ${r.port}</div>`
                       : html`<code>${r.service}</code>`}</td>
                     <td>
@@ -1265,6 +1269,30 @@ async function tunnelTab(el, page) {
 }
 
 // ---- Général ---------------------------------------------------------------------------
+// Accès au SFTP depuis Internet : enregistrement DNS (Cloudflare) et port ouvert sur la box
+function sftpRemote(sftp) {
+  const BADGE = { ok: ['st-running', 'OK'], conflict: ['st-crashed', 'Conflit'], error: ['st-crashed', 'Erreur'], 'no-zone': ['st-restarting', 'Domaine inconnu'] };
+  const dns = sftp.dns || {};
+  const pf = sftp.portForward;
+  const portAuto = pf?.enabled && (pf.method === 'freebox' || pf.method === 'upnp');
+  const [dCls, dLabel] = BADGE[dns.status] || ['', 'À synchroniser'];
+  const [pCls, pLabel] = pf?.status === 'ok' ? ['st-running', 'Ouvert'] : pf?.status === 'closed' ? ['', 'Fermé'] : pf?.status ? ['st-crashed', 'Erreur'] : ['', 'À synchroniser'];
+  return html`<ul class="sftp-remote">
+    <li>
+      ${icon('globe')} <b>DNS</b>
+      ${dns.auto
+        ? html`<span class="badge ${dCls}">${dLabel}</span>${dns.message ? html`<span class="hint">${dns.message}</span>` : ''}`
+        : html`<span class="hint">Cloudflare → DNS → <b>Add record</b> : <code>A</code> <code>${sftp.domain}</code> → <code>${dns.publicIp || 'votre adresse IP publique'}</code>, proxy désactivé (nuage gris).</span>`}
+    </li>
+    <li>
+      ${icon('router')} <b>Box</b>
+      ${portAuto
+        ? html`<span class="badge ${pCls}">${pLabel}</span>${pf.message ? html`<span class="hint">${pf.message}</span>` : ''}`
+        : html`<span class="hint">Ouvrez le port TCP <b>${sftp.port}</b> vers cette machine dans votre box : <a href="/settings/ports">Gestion de PORT</a>.</span>`}
+    </li>
+  </ul>`;
+}
+
 // Emplacement des dossiers des applications, par type (Paramètres → Général)
 const APP_GROUPS_DIRS = [
   { id: 'bots', label: 'Bots', icon: 'bot', types: ['bot'] },
@@ -1325,8 +1353,13 @@ async function generalTab(el, page) {
         <div class="card-body">
           <div class="form-grid">
             <div class="field"><label for="sftp-port">Port</label><input id="sftp-port" type="number" name="port" value="${sftp.port}" min="1024" max="65535" /></div>
-            <div class="field"><label for="sftp-host">Adresse affichée ${tip('Adresse de la machine donnée dans les adresses SFTP : son adresse IP sur le réseau local, ou un nom de domaine qui pointe sur votre box (« DNS uniquement »). Vide : l’adresse de la machine sur le réseau local.')}</label><input type="text" id="sftp-host" name="host" class="mono" value="${sftp.host}" placeholder="${sftp.lanIp || '192.168.1.20'}" spellcheck="false" /></div>
+            <div class="field"><label for="sftp-host">Adresse sur le réseau local ${tip('Adresse de la machine pour le SFTP depuis votre réseau (maison, bureau). Vide : son adresse IP sur le réseau local.')}</label><input type="text" id="sftp-host" name="host" class="mono" value="${sftp.host}" placeholder="${sftp.lanIp || '192.168.1.20'}" spellcheck="false" /></div>
+            <div class="field full">
+              <label>Nom de domaine (Internet) <span class="faint">(optionnel)</span> ${tip('Pour se connecter de partout, pas seulement depuis votre réseau : par exemple sftp.mondomaine.fr. Comme pour un serveur de jeux, le domaine pointe sur l’adresse IP publique de votre box (« DNS uniquement », créé et tenu à jour par le panel si le tunnel Cloudflare est géré depuis le panel), et le port est ouvert dans la box (Paramètres → Gestion de PORT).')}</label>
+              ${domainPickerHTML(sftp.domain, { placeholder: 'sftp', max: 1 })}
+            </div>
           </div>
+          ${sftp.domain ? sftpRemote(sftp) : ''}
           <div class="sftp-state">
             ${!sftp.enabled
               ? html`<span class="badge plain">Désactivé</span>`
@@ -1374,14 +1407,17 @@ async function generalTab(el, page) {
     api
       .patch('/sftp', body)
       .then((s) => {
-        toast(s.enabled ? (s.running ? done : `SFTP : ${s.error}`) : 'SFTP désactivé', s.enabled && !s.running ? 'err' : 'ok');
+        if (routingWarnings(s)) toast(s.enabled ? (s.running ? done : `SFTP : ${s.error}`) : 'SFTP désactivé', s.enabled && !s.running ? 'err' : 'ok');
         generalTab(el, page);
       })
       .catch((err) => toast(err.message, 'err'));
   $('#sftp-enabled', el).addEventListener('change', (e) => saveSftp({ enabled: e.target.checked }, 'SFTP activé'));
+  mountDomainPicker($('#sftp-form .domain-picker', el));
   $('#sftp-form', el).addEventListener('submit', (e) => {
     e.preventDefault();
-    withBusy($('[type=submit]', e.target), () => saveSftp({ port: Number(e.target.port.value), host: e.target.host.value }, 'Réglages SFTP enregistrés'));
+    withBusy($('[type=submit]', e.target), () =>
+      saveSftp({ port: Number(e.target.port.value), host: e.target.host.value, domain: e.target.domains.value }, 'Réglages SFTP enregistrés'),
+    );
   });
 
   // Emplacement d'un type d'application : enregistré tout de suite, puis déplacement proposé pour les existantes
@@ -1521,10 +1557,11 @@ async function portsTab(el, page) {
     return routes.map((r) => {
       const [cls, label] = PORT_STATUS[r.status] || ['', r.status];
       const game = r.kind === 'game';
+      const sftpRow = r.kind === 'sftp';
       return html`<tr>
         <td>
-          <span class="port-name">${icon(game ? 'cube' : 'link')}<b>${r.label}</b></span>
-          <div class="hint">${game ? 'Serveur Minecraft' : 'Ajouté à la main'}</div>
+          <span class="port-name">${icon(game ? 'cube' : sftpRow ? 'server' : 'link')}<b>${r.label}</b></span>
+          <div class="hint">${game ? 'Serveur Minecraft' : sftpRow ? 'Accès aux fichiers (domaine réglé)' : 'Ajouté à la main'}</div>
         </td>
         <td class="hide-sm">${PROTO_LABEL[r.proto] || r.proto}</td>
         <td><b>${r.port}</b></td>
@@ -1536,8 +1573,8 @@ async function portsTab(el, page) {
           ${r.outOfRange && game ? html`<button class="btn btn-sm port-replace" data-move="${r.appId}" title="Donner au serveur un port libre de la plage ouverte par la box">${icon('refresh')} Port disponible</button>` : ''}
         </td>
         <td class="port-actions">
-          ${game
-            ? html`<span title="${r.open ? 'Fermer ce serveur sur Internet' : 'Ouvrir ce serveur sur Internet'}">${toggle(`open-${r.appId}`, r.open, { sm: true, label: `Ouvrir ${r.label} sur Internet` })}</span>`
+          ${game || sftpRow
+            ? html`<span title="${r.open ? 'Fermer sur Internet' : 'Ouvrir sur Internet'}">${toggle(`open-${sftpRow ? 'sftp' : r.appId}`, r.open, { sm: true, label: `Ouvrir ${r.label} sur Internet` })}</span>`
             : html`<button class="btn btn-ghost btn-sm btn-icon" data-del-rule="${r.ruleId}" title="Retirer cette redirection" aria-label="Retirer ${r.label}">${icon('trash')}</button>`}
         </td>
       </tr>`;

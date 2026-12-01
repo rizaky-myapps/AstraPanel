@@ -402,10 +402,13 @@ export class Tunnel {
       const hostname = hostnameOf(domain);
       if (seen.has(hostname)) return;
       seen.add(hostname);
-      routes.push({ hostname, service: kind === 'minecraft' ? `minecraft://${hostname}:${port}` : `http://localhost:${port}`, label, kind, port });
+      const service = kind === 'minecraft' ? `minecraft://${hostname}:${port}` : kind === 'sftp' ? `sftp://${hostname}:${port}` : `http://localhost:${port}`;
+      routes.push({ hostname, service, label, kind, port });
     };
     if (settings.panelDomain) add(settings.panelDomain, this.config.port, 'Panel AstraPanel');
     for (const app of apps) if (app.port) for (const d of app.domains || []) add(d, app.port, app.name, app.type === 'minecraft' ? 'minecraft' : 'http');
+    // SFTP du panel : comme un serveur de jeux, son domaine pointe directement sur la box (le tunnel ne le transporte pas)
+    if (settings.sftp?.enabled && settings.sftp.domain) add(settings.sftp.domain, settings.sftp.port, 'SFTP du panel', 'sftp');
     return routes;
   }
 
@@ -422,8 +425,10 @@ export class Tunnel {
     const dnsReady = Boolean(mode === 'api' && api.apiToken && api.accountId);
     if (!tunnelReady && !dnsReady) return { ok: true, skipped: true };
     const all = this.desiredRoutes();
-    const routes = all.filter((r) => r.kind !== 'minecraft');
-    const mcRoutes = all.filter((r) => r.kind === 'minecraft');
+    // serveurs de jeux et SFTP : « DNS uniquement » vers l'adresse IP publique de la box
+    const dnsOnly = (r) => r.kind === 'minecraft' || r.kind === 'sftp';
+    const routes = all.filter((r) => !dnsOnly(r));
+    const mcRoutes = all.filter(dnsOnly);
     const target = `${api.tunnelId}.cfargotunnel.com`;
     try {
       const zones = await this.zones(api.accountId);
@@ -544,10 +549,10 @@ export class Tunnel {
           await this.api('PUT', `/zones/${zone.id}/dns_records/${mine.id}`, record);
           this.log.system(`${route.hostname} : adresse IP publique mise à jour (${mine.content} → ${ip})`);
         }
-        // SRV : les joueurs tapent seulement le domaine, même si le port n'est pas celui de Minecraft
+        // SRV (serveurs de jeux) : les joueurs tapent seulement le domaine, même si le port n'est pas celui de Minecraft
         const srvName = `_minecraft._tcp.${route.hostname}`;
         const srvs = (await this.api('GET', `/zones/${zone.id}/dns_records?name=${encodeURIComponent(srvName)}&per_page=50`)).filter((r) => r.type === 'SRV');
-        const wantSrv = route.port !== MC_DEFAULT_PORT;
+        const wantSrv = route.kind === 'minecraft' && route.port !== MC_DEFAULT_PORT;
         const good = wantSrv ? srvs.find((r) => r.data?.port === route.port && r.data?.target === route.hostname) : null;
         for (const r of srvs) if (r !== good && r.comment === DNS_COMMENT) await this.api('DELETE', `/zones/${zone.id}/dns_records/${r.id}`);
         if (wantSrv && !good) {
@@ -583,7 +588,7 @@ export class Tunnel {
   // Box à adresse IP dynamique : si l'adresse publique change, les domaines Minecraft suivent.
   async watchPublicIp() {
     const { mode, api } = this.settings;
-    if (mode !== 'api' || !api.apiToken || !this.desiredRoutes().some((r) => r.kind === 'minecraft')) return;
+    if (mode !== 'api' || !api.apiToken || !this.desiredRoutes().some((r) => r.kind === 'minecraft' || r.kind === 'sftp')) return;
     let ip;
     try {
       ip = await publicIp();
