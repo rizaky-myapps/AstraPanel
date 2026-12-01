@@ -126,6 +126,7 @@ const ACTIONS = {
       label: 'Serveur SFTP modifié',
       detail: list([('enabled' in (c.body || {})) && `SFTP ${onOff(c.body.enabled)}`, c.body?.port && `port ${c.body.port}`, 'host' in (c.body || {}) && `adresse : ${c.body.host || 'celle du navigateur'}`].filter(Boolean)),
     }),
+  'PATCH /api/webdav': (c) => ({ label: c.body?.enabled ? 'Lecteur réseau activé' : 'Lecteur réseau désactivé' }),
   // --- Disques (Stockage)
   'POST /api/disks/format': (c) => ({ label: 'Formatage d’un disque', detail: `${c.body?.device} · nom « ${c.body?.label || 'donnees'} »` }),
   'POST /api/disks/mount': (c) => ({ label: 'Montage d’un disque', detail: c.body?.device }),
@@ -156,7 +157,7 @@ const CATEGORY = [
   [/^\/api\/tunnel/, 'tunnel'],
   [/^\/api\/ports/, 'ports'],
   [/^\/api\/(hardware|disks)/, 'machine'],
-  [/^\/api\/(update|settings|sftp)/, 'panel'],
+  [/^\/api\/(update|settings|sftp|webdav)/, 'panel'],
 ];
 
 export class AuditLog {

@@ -10,6 +10,8 @@ const DEFAULT_SETTINGS = {
   // serveur SFTP du panel (une adresse par application) ; host : adresse affichée (vide : celle du navigateur)
   // domain : nom de domaine pour s'y connecter depuis Internet (« DNS uniquement » vers la box, port ouvert)
   sftp: { enabled: true, port: 2022, host: '', domain: '' },
+  // lecteur réseau (WebDAV) : https://<domaine du panel>/dav/<application>/, sans rien installer sur l'ordinateur
+  webdav: { enabled: true },
   // Tunnel Cloudflare : « token » = géré depuis le site Cloudflare, « api » = géré depuis le panel
   tunnel: {
     enabled: false,

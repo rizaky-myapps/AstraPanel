@@ -1301,7 +1301,7 @@ const APP_GROUPS_DIRS = [
 ];
 
 async function generalTab(el, page) {
-  const [{ settings, panel, locations }, sftp] = await Promise.all([api.get('/settings'), api.get('/sftp')]);
+  const [{ settings, panel, locations }, sftp, webdav] = await Promise.all([api.get('/settings'), api.get('/sftp'), api.get('/webdav')]);
   if (!page.active) return;
   const locLabel = (l) => `${l.label}${l.free ? ` · ${formatBytes(l.free)} libres` : ''}`;
   setHTML(
@@ -1375,6 +1375,21 @@ async function generalTab(el, page) {
         <div class="card-foot"><button class="btn" type="submit">${icon('save')} Enregistrer</button></div>
       </form>
 
+      <div class="card" id="webdav-card">
+        <div class="card-header">
+          <h2>${icon('disk')} Lecteur réseau ${tip(html`Le dossier de chaque application comme un disque sur l’ordinateur, sans rien installer : Windows (Ce PC → Connecter un lecteur réseau), Mac (Finder → Se connecter au serveur), Linux. Adresse dans l’onglet <b>Fichiers</b> de l’application (bouton « Lecteur réseau »), identifiant et mot de passe du compte AstraPanel ; chacun ne voit que les applications auxquelles il a accès. Windows exige le HTTPS : le panel doit avoir un domaine, publié par le tunnel Cloudflare.`)}</h2>
+          <span class="spacer"></span>
+          <label class="check inline">${toggle('enabled', webdav.enabled, { id: 'webdav-enabled', label: 'Lecteur réseau activé' })}</label>
+        </div>
+        <div class="card-body">
+          ${!webdav.enabled
+            ? html`<span class="badge plain">Désactivé</span>`
+            : webdav.url
+              ? html`<div class="sftp-state"><span class="badge st-running">Activé</span><code>${webdav.url}&lt;application&gt;/</code></div>`
+              : html`<div class="alert warn">${icon('alert')}<div>Windows exige le HTTPS : réglez le <b>Domaine du panel</b> (ci-dessus), publié par le <a href="/settings/tunnel">tunnel Cloudflare</a>.</div></div>`}
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-header"><h2>${icon('info')} À propos</h2></div>
         <table class="table kv-table">
@@ -1415,6 +1430,15 @@ async function generalTab(el, page) {
       })
       .catch((err) => toast(err.message, 'err'));
   $('#sftp-enabled', el).addEventListener('change', (e) => saveSftp({ enabled: e.target.checked }, 'SFTP activé'));
+  $('#webdav-enabled', el).addEventListener('change', (e) =>
+    api
+      .patch('/webdav', { enabled: e.target.checked })
+      .then((s) => {
+        toast(s.enabled ? 'Lecteur réseau activé' : 'Lecteur réseau désactivé');
+        generalTab(el, page);
+      })
+      .catch((err) => toast(err.message, 'err')),
+  );
   mountDomainPicker($('#sftp-form .domain-picker', el));
   $('#sftp-form', el).addEventListener('submit', (e) => {
     e.preventDefault();

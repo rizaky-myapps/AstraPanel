@@ -7475,6 +7475,28 @@ select option {
 .dot.st-paused {
   background: var(--warn);
 }
+.drive-os {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+.drive-os b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.drive-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.drive-extra .btn {
+  white-space: normal;
+  min-width: 0;
+}
 .sftp-direct {
   display: flex;
   align-items: center;

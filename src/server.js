@@ -12,6 +12,7 @@ import { AppMetrics } from './app-metrics.js';
 import { Tunnel } from './tunnel.js';
 import { PortManager } from './nat/index.js';
 import { SftpService } from './sftp/index.js';
+import { WebDavService } from './webdav.js';
 import { Updater } from './update.js';
 import { AuditLog } from './audit.js';
 import { Hardware } from './hardware.js';
@@ -68,9 +69,11 @@ export function createPanel(cfg = config) {
   // accès SFTP au dossier de chaque application (démarré avec le panel)
   const sftp = new SftpService({ store, config: cfg, auth, apps, audit, publish, ports, tunnel });
   ports.onRangeChange = () => sftp.fitPort().catch(() => {});
+  // lecteur réseau (WebDAV) : le dossier d'une application comme un disque sous Windows, macOS ou Linux
+  const webdav = new WebDavService({ store, auth, apps, audit });
 
   const router = new Router();
-  const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp, diskJobs: disks };
+  const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp, webdav, diskJobs: disks };
   authRoutes(router, deps);
   accountRoutes(router, deps);
   appRoutes(router, deps);
@@ -84,6 +87,10 @@ export function createPanel(cfg = config) {
     const url = new URL(req.url, 'http://localhost');
     const { pathname } = url;
     try {
+      if (webdav.matches(req, pathname)) {
+        await webdav.handle(req, res, pathname);
+        return;
+      }
       if (pathname.startsWith('/docs/images/')) {
         await serveStatic(req, res, path.join(cfg.root, 'docs', 'images'), pathname.slice('/docs/images'.length));
         return;
@@ -142,7 +149,7 @@ export function createPanel(cfg = config) {
   server.requestTimeout = 60 * 60 * 1000; // gros téléversements sur une connexion lente
   server.headersTimeout = 60 * 1000;
 
-  return { server, store, auth, apps, metrics, appMetrics, tunnel, updater, audit, hardware, ports, sftp };
+  return { server, store, auth, apps, metrics, appMetrics, tunnel, updater, audit, hardware, ports, sftp, webdav };
 }
 
 async function main() {

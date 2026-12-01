@@ -8,7 +8,7 @@ import { appLocations } from './disks.js';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-export function settingsRoutes(router, { store, apps, config, metrics, tunnel, updater, publish, audit, hardware, sftp }) {
+export function settingsRoutes(router, { store, apps, config, metrics, tunnel, updater, publish, audit, hardware, sftp, webdav }) {
   // --- Système, historique, stockage ----------------------------------------
   router.get('/api/system', async () => ({
     ...(await systemInfo(config.dataDir)),
@@ -146,6 +146,10 @@ export function settingsRoutes(router, { store, apps, config, metrics, tunnel, u
   // réglages réservés aux administrateurs
   router.get('/api/sftp', () => sftp.status());
   router.patch('/api/sftp', async (ctx) => sftp.update(await ctx.json()), { admin: true });
+
+  // Lecteur réseau (WebDAV) : adresse pour tous les comptes, activation réservée aux administrateurs
+  router.get('/api/webdav', () => webdav.status());
+  router.patch('/api/webdav', async (ctx) => webdav.update(await ctx.json()), { admin: true });
 
   // Réglages de l'onglet Général. Jamais de secret (jetons Cloudflare, Freebox…) : seulement ce que la page affiche.
   const publicSettings = (s = store.data.settings) => ({ panelDomain: s.panelDomain, portRange: s.portRange, appDirs: s.appDirs, sftp: s.sftp });

@@ -558,6 +558,37 @@ partagée (Free : ports 49152 à 65535), le panel le place tout seul dans cette 
 (**52022** au lieu de 2022 si ce port est libre), l'inscrit dans le journal et ouvre le nouveau port dans la box ;
 un port hors de la plage est refusé. Pensez à mettre à jour le port dans les logiciels déjà configurés.
 
+**Lecteur réseau (le dossier comme un disque, sans rien installer).** Le bouton **Lecteur réseau** de l'onglet
+**Fichiers** donne l'adresse du dossier de l'application, par exemple `https://panel.monsite.fr/dav/mon-bot-1a2b/`, à
+connecter comme un disque :
+
+1. **Windows** : dans l'Explorateur de fichiers, clic droit sur **Ce PC** → **Connecter un lecteur réseau**.
+2. Choisissez une lettre (par exemple `Z:`), collez l'adresse dans **Dossier**, cochez **Se reconnecter lors de la
+   connexion**, puis **Terminer**.
+3. Tapez votre **pseudo** et le **mot de passe** de votre compte AstraPanel, cochez **Mémoriser mes informations
+   d'identification**.
+
+Le dossier apparaît dans **Ce PC** comme un disque, avec l'espace libre du disque de la machine : ouvrez, modifiez,
+copiez et supprimez ses fichiers avec n'importe quel logiciel. Sur **Mac** : Finder → **Aller** → **Se connecter au
+serveur**, même adresse. Sous **Linux** : la même adresse avec `davs://` au lieu de `https://` dans le gestionnaire de
+fichiers. L'adresse `https://panel.monsite.fr/dav/` (sans application) donne un seul lecteur avec toutes vos
+applications.
+
+À savoir :
+
+- Windows n'accepte un lecteur réseau web qu'en **HTTPS** : le panel doit avoir un **domaine** (**Paramètres →
+  Général → Domaine du panel**), publié par le **tunnel Cloudflare** (chapitre 11). Sans domaine, la fenêtre l'indique.
+- Mêmes droits que le gestionnaire de fichiers : chacun ne voit que les applications auxquelles son compte a accès, et
+  rien tant que le disque d'une application est débranché. Les connexions et les échecs sont notés dans le
+  **Journal**.
+- Windows refuse par défaut d'ouvrir un fichier de **plus de 50 Mo** depuis un lecteur réseau web : le bouton
+  **Réglage Windows (fichiers > 50 Mo)** de la fenêtre télécharge un réglage à ouvrir une fois sur l'ordinateur
+  (acceptez, puis redémarrez) ; la limite passe à 4 Go. L'offre gratuite de Cloudflare refuse les envois de plus de
+  100 Mo : pour les très gros fichiers, utilisez le SFTP.
+- Mot de passe du panel changé : Windows redemande l'identifiant ; sinon, mettez-le à jour dans le **Gestionnaire
+  d'identification** de Windows (Informations d'identification Windows).
+- **Paramètres → Général → Lecteur réseau** (administrateurs) l'active ou le désactive.
+
 ## 11. Mettre vos sites en ligne sur Internet
 
 AstraPanel publie vos sites sur Internet grâce au **tunnel Cloudflare** intégré : la machine ouvre elle-même une

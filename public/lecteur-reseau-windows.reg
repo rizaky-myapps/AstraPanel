@@ -1,0 +1,6 @@
+Windows Registry Editor Version 5.00
+
+; AstraPanel - lecteur reseau (WebDAV) : fichiers jusqu a 4 Go au lieu de 50 Mo
+; Redemarrez l ordinateur apres l avoir applique.
+[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\WebClient\Parameters]
+"FileSizeLimitInBytes"=dword:ffffffff

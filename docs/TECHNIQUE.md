@@ -88,6 +88,18 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   plage (`50000 + port % 10000`, soit 52022, sinon le premier libre) ; `PATCH /api/sftp` refuse un port hors plage.
   Côté interface, `sftpAddress()` (`public/js/sftp-ui.js`) donne l'hôte `sftp://…` et l'adresse
   `sftp://pseudo.app@hôte:port/` du bouton « Connexion directe », ouverte par le logiciel SFTP du système.
+- Lecteur réseau (`src/webdav.js`) : WebDAV (RFC 4918, classes 1 et 2) sous `/dav/<application>/` sur le port du
+  panel, donc en HTTPS par le tunnel Cloudflare (Windows n'accepte l'authentification Basic qu'en HTTPS). Pseudo et
+  mot de passe du compte ; mot de passe vérifié une fois puis gardé 10 min (clé HMAC des identifiants, invalidée si
+  le hash du compte change), 10 essais par IP / 15 min (`checkRateLimit('dav:ip')`). Même confinement que le
+  gestionnaire (`resolveInside`) ; `PUT` écrit un fichier temporaire `.~astrapanel-*.part` puis le renomme (jamais à
+  travers un lien) ; `COPY`/`MOVE` gardent les liens tels quels (`verbatimSymlinks`) ; `LOCK` accordé sans être imposé
+  (Windows et Office le demandent) ; `PROPPATCH` applique `Win32LastModifiedTime` ; `quota-available-bytes` vient de
+  `statfs`. Les fichiers sont toujours servis en `application/octet-stream` + `attachment` + CSP `sandbox` : aucun
+  fichier d'application ne s'exécute sur le domaine du panel. `OPTIONS` et `PROPFIND` sur `/` répondent aussi
+  (Windows interroge la racine du site). Interface : `public/js/webdav-ui.js` ; réglage `settings.webdav.enabled` ;
+  `public/lecteur-reseau-windows.reg` relève la limite de 50 Mo du client WebDAV de Windows
+  (`FileSizeLimitInBytes`).
 - Disque d'une application débranché : un fichier repère (`<montage>/astrapanel/.disque-astrapanel`, posé par le
   panel quand le disque est vraiment monté) prouve sa présence. Vérifié toutes les 5 s (`checkStorage`) : sans lui,
   l'application est arrêtée et mise en pause (`runtime.paused`, `desired` inchangé) ; démarrage, tâches, import,
