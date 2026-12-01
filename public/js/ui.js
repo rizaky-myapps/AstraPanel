@@ -498,7 +498,8 @@ export async function withBusy(button, fn) {
   }
 }
 
-export async function copyText(text) {
+// Copie dans le presse-papiers, avec une seule notification (message au choix)
+export async function copyText(text, message = 'Copié dans le presse-papiers') {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -509,7 +510,7 @@ export async function copyText(text) {
     document.execCommand('copy');
     area.remove();
   }
-  toast('Copié dans le presse-papiers');
+  toast(message);
 }
 
 // ---- Menu contextuel (clic droit) ----------------------------------------------------------------

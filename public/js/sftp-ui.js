@@ -1,7 +1,7 @@
 // Adresse SFTP d'une application : sftp://<pseudo>.<application>@<adresse>:<port>
 import { api } from './api.js';
 import { isAdmin, state } from './state.js';
-import { copyText, html, icon, modal, tip, toast } from './ui.js';
+import { copyText, html, icon, modal, tip } from './ui.js';
 
 const isLocalHost = (h) => /^(\d{1,3}\.){3}\d{1,3}$/.test(h) || h.includes(':') || h.endsWith('.local') || h === 'localhost';
 
@@ -52,7 +52,6 @@ export async function openSftpInfo(app) {
         if (!b) return;
         e.preventDefault();
         await copyText(b.dataset.copy);
-        toast('Copié');
       });
     },
   });

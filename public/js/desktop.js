@@ -605,10 +605,7 @@ function appMenu(app) {
     game && domain && {
       label: 'Copier l’IP',
       icon: 'copy',
-      onClick: async () => {
-        await copyText(domain);
-        toast(`Adresse du serveur copiée : ${domain}`);
-      },
+      onClick: () => copyText(domain, `Adresse du serveur copiée : ${domain}`),
     },
     ...(game ? [] : app.domains || []).slice(0, 2).map((d) => ({ label: `Ouvrir ${d}`, icon: 'globe', onClick: () => window.open(domainUrl(d), '_blank', 'noopener') })),
   ];
@@ -626,7 +623,7 @@ function contextItems(target, x, y) {
   if (link && /^https?:/.test(link.getAttribute('href'))) {
     items.push(
       { label: 'Ouvrir le lien dans un nouvel onglet', icon: 'external', onClick: () => window.open(link.href, '_blank', 'noopener') },
-      { label: 'Copier l’adresse du lien', icon: 'link', onClick: async () => { await copyText(link.href); toast('Adresse copiée'); } },
+      { label: 'Copier l’adresse du lien', icon: 'link', onClick: () => copyText(link.href, 'Adresse copiée') },
       '-',
     );
   }

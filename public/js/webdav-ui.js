@@ -2,7 +2,7 @@
 // (Ce PC → Connecter un lecteur réseau), macOS ou Linux sans rien installer
 import { api } from './api.js';
 import { isAdmin, state } from './state.js';
-import { copyText, html, icon, modal, tip, toast } from './ui.js';
+import { copyText, html, icon, modal, tip } from './ui.js';
 
 // Windows n'accepte un lecteur réseau web qu'en HTTPS : l'adresse du navigateur si le panel est ouvert en HTTPS
 // (tunnel Cloudflare), sinon le domaine du panel ; aucune sans domaine
@@ -56,7 +56,6 @@ export async function openDriveInfo(app) {
         if (!b) return;
         e.preventDefault();
         await copyText(b.dataset.copy);
-        toast('Copié');
       });
     },
   });

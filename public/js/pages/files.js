@@ -549,7 +549,7 @@ export function filesTab(el, page, app) {
       { label: one ? 'Compresser en ZIP' : `Compresser les ${sel.length} éléments en ZIP`, icon: 'fileArchive', onClick: run('compress') },
       one && kind === 'archive' && { label: 'Extraire ici', icon: 'archive', onClick: run('extract') },
       { label: one && one.type === 'file' ? 'Télécharger' : 'Télécharger (ZIP)', icon: 'download', onClick: run('download') },
-      one && { label: 'Copier le chemin', icon: 'link', onClick: async () => { await copyText(`${app.dir}/${join(st.cwd, one.name)}`); toast('Chemin copié'); } },
+      one && { label: 'Copier le chemin', icon: 'link', onClick: () => copyText(`${app.dir}/${join(st.cwd, one.name)}`, 'Chemin copié') },
       '-',
       { label: one ? 'Supprimer' : `Supprimer les ${sel.length} éléments`, icon: 'trash', hint: 'Suppr', danger: true, onClick: run('delete') },
       '-',
