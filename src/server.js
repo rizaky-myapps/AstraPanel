@@ -67,6 +67,7 @@ export function createPanel(cfg = config) {
   const hardware = new Hardware({ config: cfg });
   // accès SFTP au dossier de chaque application (démarré avec le panel)
   const sftp = new SftpService({ store, config: cfg, auth, apps, audit, publish, ports, tunnel });
+  ports.onRangeChange = () => sftp.fitPort().catch(() => {});
 
   const router = new Router();
   const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp, diskJobs: disks };
@@ -192,11 +193,15 @@ async function main() {
     apps.bootstrap({ systemBoot });
     // ports de la box : détection de l'opérateur au premier lancement, puis redirections tenues à jour
     ports.bootstrap();
-    sftp.start().then(() => {
-      const s = sftp.status();
-      if (s.running) console.log(`SFTP : port ${s.listenPort}`);
-      else if (s.error) console.error(`SFTP indisponible : ${s.error}`);
-    });
+    // SFTP : démarré, puis placé dans la plage de ports de la box si elle est connue (IPv4 partagée)
+    sftp
+      .start()
+      .then(() => sftp.fitPort())
+      .then(() => {
+        const s = sftp.status();
+        if (s.running) console.log(`SFTP : port ${s.listenPort}`);
+        else if (s.error) console.error(`SFTP indisponible : ${s.error}`);
+      });
   });
   server.on('error', (err) => {
     console.error(`Impossible de démarrer le serveur : ${err.message}`);

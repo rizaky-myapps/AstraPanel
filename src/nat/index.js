@@ -61,6 +61,7 @@ export class PortManager {
     this.debounce = null;
     this.freebox = null;
     this.freeboxError = null;
+    this.onRangeChange = () => {};
   }
 
   get settings() {
@@ -258,6 +259,7 @@ export class PortManager {
     if (JSON.stringify(range) !== JSON.stringify(this.range())) {
       this.settings.portRange = range;
       this.store.save();
+      this.onRangeChange(range); // le SFTP choisit un port de la nouvelle plage s'il le faut
     }
     return conn;
   }

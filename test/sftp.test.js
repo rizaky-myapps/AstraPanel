@@ -304,6 +304,23 @@ test('SFTP avec un domaine : DNS uniquement vers la box, port ouvert, conflits, 
   assert.ok(!records.some((r) => r.name === 'sftp.monsite.fr'));
   assert.ok(records.some((r) => r.name === 'blog.monsite.fr'), 'le site garde son domaine');
   assert.equal(ctx.panel.ports.desired().some((e) => e.key === 'sftp'), false);
-  // sans domaine, le port n'a pas à être dans la plage (réseau local)
-  assert.equal((await ctx.request('PATCH', '/api/sftp', { body: { port: 2022 } })).status, 200);
+  // comme pour les serveurs de jeux, un port hors de la plage est refusé, même sans domaine
+  assert.equal((await ctx.request('PATCH', '/api/sftp', { body: { port: 2022 } })).status, 400);
+  assert.deepEqual((await ctx.request('GET', '/api/sftp')).data.range, [49152, 65535]);
+
+  // la box n'ouvre qu'une plage (IPv4 partagée) et le port SFTP n'en fait pas partie : un port libre de la plage
+  // est choisi tout seul (52022 pour 2022, ou le premier port libre de la plage si 52022 est déjà pris sur la machine)
+  ctx.panel.store.data.settings.sftp.port = 2022;
+  ctx.panel.store.data.settings.sftp.domain = 'sftp.monsite.fr';
+  const preferred = await ctx.panel.sftp.portAvailable(52022);
+  const fitted = await ctx.panel.sftp.fitPort();
+  if (preferred) assert.equal(fitted, 52022);
+  else assert.ok(fitted >= 49152 && fitted <= 65535 && fitted !== 52022);
+  res = await ctx.request('GET', '/api/sftp');
+  assert.equal(res.data.port, fitted);
+  assert.equal(res.data.running, true);
+  assert.equal(res.data.listenPort, fitted);
+  assert.deepEqual(ctx.panel.ports.desired().find((e) => e.key === 'sftp').mappings[0].port, fitted);
+  assert.ok(ctx.panel.audit.entries.some((e) => e.label === 'Port SFTP changé' && e.detail.includes(`2022 → ${fitted}`)));
+  assert.equal(await ctx.panel.sftp.fitPort(), null, 'déjà dans la plage : rien ne change');
 });

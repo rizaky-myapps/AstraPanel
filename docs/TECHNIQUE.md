@@ -83,7 +83,11 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   `pseudo.application`, SFTP v3 limité au dossier de l'application (`resolveInside`, liens symboliques non créés).
   Testé avec le client OpenSSH (`test/sftp.test.js`). Domaine pour Internet (`settings.sftp.domain`) : route
   `kind: 'sftp'` du tunnel, enregistrement `A` « DNS uniquement » comme un serveur Minecraft (sans `SRV`), et ligne
-  « SFTP du panel » dans la gestion des ports de la box.
+  « SFTP du panel » dans la gestion des ports de la box. Le port suit la plage de la box comme les serveurs :
+  `sftp.fitPort()` (au démarrage et via `ports.onRangeChange` quand la plage change) choisit un port libre de la
+  plage (`50000 + port % 10000`, soit 52022, sinon le premier libre) ; `PATCH /api/sftp` refuse un port hors plage.
+  Côté interface, `sftpAddress()` (`public/js/sftp-ui.js`) donne l'hôte `sftp://…` et l'adresse
+  `sftp://pseudo.app@hôte:port/` du bouton « Connexion directe », ouverte par le logiciel SFTP du système.
 - Disque d'une application débranché : un fichier repère (`<montage>/astrapanel/.disque-astrapanel`, posé par le
   panel quand le disque est vraiment monté) prouve sa présence. Vérifié toutes les 5 s (`checkStorage`) : sans lui,
   l'application est arrêtée et mise en pause (`runtime.paused`, `desired` inchangé) ; démarrage, tâches, import,

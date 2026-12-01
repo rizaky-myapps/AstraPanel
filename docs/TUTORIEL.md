@@ -522,29 +522,41 @@ L'onglet **Fichiers** de chaque application est un gestionnaire de fichiers comp
   enregistrer, retour à la ligne activable) ; les **images, vidéos et sons** s'ouvrent dans une visionneuse plein
   écran (flèches ← → pour passer au suivant, Échap pour fermer) ; les PDF s'ouvrent dans un nouvel onglet.
 
-**Accès SFTP.** Le bouton **SFTP** de l'onglet **Fichiers** donne l'adresse de l'application, par exemple
-`sftp://admin.mon-bot-1a2b@192.168.1.20:2022`, pour travailler sur ses fichiers avec **FileZilla**, **WinSCP** ou la
-commande `sftp` :
+**Accès SFTP.** Le bouton **SFTP** de l'onglet **Fichiers** ouvre une fenêtre avec les informations de connexion de
+l'application, chacune suivie d'un bouton **copier** :
 
+- **adresse** complète, par exemple `sftp://admin.mon-bot-1a2b@sftp.monsite.fr:52022` ;
+- **hôte**, avec `sftp://` devant (`sftp://sftp.monsite.fr`) : FileZilla et WinSCP l'acceptent tel quel ;
+- **port** ;
 - **identifiant** : votre pseudo, un point, puis l'identifiant de l'application (`admin.mon-bot-1a2b`) ;
-- **mot de passe** : celui de votre compte AstraPanel ;
-- vous ne voyez que le dossier de cette application, et seulement si votre compte y a accès (onglet
-  **Utilisateurs**) ;
-- FileZilla : **Fichier → Gestionnaire de Sites → Nouveau site**, protocole **SFTP**, puis l'hôte, le port,
-  l'identifiant et le mot de passe. À la première connexion, comparez l'empreinte de la clé affichée par le client à
-  celle du bouton **SFTP**.
+- **mot de passe** : celui de votre compte AstraPanel (il n'est jamais affiché) ;
+- **empreinte** de la clé du serveur : à la première connexion, comparez-la à celle affichée par votre logiciel.
 
-**Paramètres → Général → SFTP** (administrateurs) l'active ou le désactive, change le **port** (2022 par défaut) et
-l'**adresse sur le réseau local** (vide : l'adresse IP de la machine).
+L'adresse donnée est celle du **nom de domaine SFTP** s'il est réglé (voir plus bas), sinon l'adresse de la machine
+sur le réseau local. Vous ne voyez que le dossier de cette application, et seulement si votre compte y a accès
+(onglet **Utilisateurs**).
+
+**Connexion directe.** Ce bouton ouvre l'adresse dans le logiciel SFTP de votre ordinateur : il ne reste plus qu'à
+taper votre mot de passe. Il faut un logiciel associé aux adresses `sftp://` : **WinSCP** sous Windows (cochez
+l'association des adresses pendant son installation), **Cyberduck** sous macOS, le **gestionnaire de fichiers** sous
+Linux (Fichiers, Dolphin…). Le navigateur peut d'abord demander l'autorisation d'ouvrir le logiciel. Si rien ne
+s'ouvre, copiez les informations dans FileZilla : **Fichier → Gestionnaire de Sites → Nouveau site**, collez l'hôte,
+puis le port, l'identifiant et votre mot de passe.
+
+**Paramètres → Général → SFTP** (administrateurs) l'active ou le désactive, change le **port** et l'**adresse sur le
+réseau local** (vide : l'adresse IP de la machine).
 
 **SFTP depuis Internet** (quand on n'est pas sur le réseau de la machine) : dans **Nom de domaine (Internet)**, tapez
 un sous-domaine (`sftp`), choisissez le domaine, puis **+**. Le tunnel Cloudflare ne transporte pas le SFTP : comme
 pour un serveur de jeux, le domaine pointe directement sur l'adresse IP publique de votre box (enregistrement `A`
 « DNS uniquement », créé et tenu à jour par le panel si le tunnel est **géré depuis le panel** ; sinon, la carte
 indique l'enregistrement à créer), et le port SFTP est ouvert dans la box par **Gestion de PORT** (ligne « SFTP du
-panel »). La carte affiche où en sont le DNS et la box ; le bouton **SFTP** des applications donne alors deux
-adresses : **depuis Internet** et **sur le réseau local**. Avec une IPv4 partagée (Free), le port SFTP doit être dans
-la plage de la box (par exemple 49152 à 65535).
+panel »). La carte affiche où en sont le DNS et la box.
+
+**Port SFTP et box.** Comme pour les serveurs, le port SFTP doit être un port que la box sait ouvrir. Avec une IPv4
+partagée (Free : ports 49152 à 65535), le panel le place tout seul dans cette plage dès qu'il la connaît
+(**52022** au lieu de 2022 si ce port est libre), l'inscrit dans le journal et ouvre le nouveau port dans la box ;
+un port hors de la plage est refusé. Pensez à mettre à jour le port dans les logiciels déjà configurés.
 
 ## 11. Mettre vos sites en ligne sur Internet
 

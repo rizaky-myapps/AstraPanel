@@ -7347,7 +7347,10 @@ select option {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.sftp-table td:last-child {
+.sftp-table td:first-child {
+  width: 110px;
+}
+.sftp-table td:nth-child(2) {
   overflow-wrap: anywhere;
 }
 .sftp-fp {
@@ -7471,4 +7474,37 @@ select option {
 }
 .dot.st-paused {
   background: var(--warn);
+}
+.sftp-direct {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.sftp-table td:nth-child(2) {
+  width: 100%;
+  max-width: 0;
+}
+.sftp-table td.sftp-copy {
+  width: 1%;
+  padding-left: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  /* téléphone : libellé au-dessus, valeur et bouton copier côte à côte */
+  .sftp-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+  }
+  .sftp-table td:first-child {
+    grid-column: 1 / -1;
+  }
+  .sftp-table td:nth-child(2),
+  .sftp-table td.sftp-copy {
+    width: auto;
+    max-width: none;
+  }
 }

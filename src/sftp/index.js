@@ -63,6 +63,8 @@ export class SftpService {
       fingerprint: hostKeyInfo(this.key()).fingerprint,
       // adresse de la machine sur le réseau local : proposée quand aucune adresse n'est réglée
       lanIp: firstLanIpv4(),
+      // ports que la box sait ouvrir (IPv4 partagée) : le champ Port s'y limite
+      range: this.ports?.range() || null,
       // domaine pour se connecter depuis Internet : enregistrement « DNS uniquement » vers la box + port ouvert
       domain: s.domain || '',
       ...(s.domain ? this.remote() : {}),
@@ -144,6 +146,44 @@ export class SftpService {
     if (server) await new Promise((r) => server.close(() => r()));
   }
 
+  // Port libre pour le SFTP : ni le panel, ni une application, ni une redirection ajoutée, ni un autre programme
+  async portAvailable(port) {
+    if (port === this.config.port || this.apps.apps.some((a) => a.port === port)) return false;
+    if (this.ports?.settings.rules.some((r) => r.port === port)) return false;
+    if (this.server?.listening && this.server.address().port === port) return true;
+    return new Promise((resolve) => {
+      const probe = net.createServer();
+      probe.once('error', () => resolve(false));
+      probe.listen(port, () => probe.close(() => resolve(true)));
+    });
+  }
+
+  // Box à IPv4 partagée : le port SFTP doit être dans la plage qu'elle sait ouvrir, comme celui des serveurs de jeux.
+  // Hors de la plage (2022 par défaut, avec une plage 49152 à 65535) : un port libre de la plage est choisi tout seul,
+  // 52022 si possible. Retourne le nouveau port, ou null.
+  async fitPort() {
+    const range = this.ports?.range();
+    const s = this.settings;
+    if (!range || (s.port >= range[0] && s.port <= range[1])) return null;
+    const candidates = [50000 + (s.port % 10000), ...Array.from({ length: Math.min(500, range[1] - range[0] + 1) }, (_, i) => range[0] + i)];
+    let port = null;
+    for (const p of candidates) {
+      if (p >= Math.max(range[0], 1024) && p <= range[1] && (await this.portAvailable(p))) {
+        port = p;
+        break;
+      }
+    }
+    if (!port) return null;
+    const before = s.port;
+    this.store.data.settings.sftp = { ...s, port };
+    this.store.save();
+    this.audit?.record({ category: 'panel', label: 'Port SFTP changé', detail: `${before} → ${port} (plage ouverte par la box : ${range[0]} à ${range[1]})` });
+    if (s.enabled) await this.start();
+    this.ports?.schedule();
+    if (s.domain) await this.publish?.().catch(() => {});
+    return port;
+  }
+
   async update(input) {
     const s = this.settings;
     const next = { ...s };
@@ -167,11 +207,12 @@ export class SftpService {
       if (domains[0]) assertDomainsFree(this.store, domains, null, { exceptSftp: true });
       next.domain = domains[0] || '';
     }
-    // joignable depuis Internet : le port doit être dans la plage que la box sait ouvrir (IPv4 partagée)
-    const range = next.domain ? this.ports?.range() : null;
-    if (range && (next.port < range[0] || next.port > range[1])) {
+    // comme les serveurs de jeux : un nouveau port doit être dans la plage que la box sait ouvrir (IPv4 partagée)
+    const range = this.ports?.range();
+    if (range && next.port !== s.port && (next.port < range[0] || next.port > range[1])) {
       throw new HttpError(400, `Le port ${next.port} n’est pas joignable depuis Internet : votre box (IPv4 partagée) n’ouvre que les ports ${range[0]} à ${range[1]}. Choisissez un port SFTP dans cette plage.`);
     }
+    if (next.port !== s.port && !(await this.portAvailable(next.port))) throw new HttpError(409, `Le port ${next.port} est déjà utilisé`);
     const before = { ...s };
     this.store.data.settings.sftp = next;
     this.store.save();

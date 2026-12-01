@@ -1352,7 +1352,10 @@ async function generalTab(el, page) {
         </div>
         <div class="card-body">
           <div class="form-grid">
-            <div class="field"><label for="sftp-port">Port</label><input id="sftp-port" type="number" name="port" value="${sftp.port}" min="1024" max="65535" /></div>
+            <div class="field">
+              <label for="sftp-port">Port ${sftp.range ? tip(`Votre box (IPv4 partagée) n’ouvre que les ports ${sftp.range[0]} à ${sftp.range[1]} : le port SFTP en fait partie, comme celui des serveurs de jeux.`) : ''}</label>
+              <input id="sftp-port" type="number" name="port" value="${sftp.port}" min="${sftp.range ? sftp.range[0] : 1024}" max="${sftp.range ? sftp.range[1] : 65535}" />
+            </div>
             <div class="field"><label for="sftp-host">Adresse sur le réseau local ${tip('Adresse de la machine pour le SFTP depuis votre réseau (maison, bureau). Vide : son adresse IP sur le réseau local.')}</label><input type="text" id="sftp-host" name="host" class="mono" value="${sftp.host}" placeholder="${sftp.lanIp || '192.168.1.20'}" spellcheck="false" /></div>
             <div class="field full">
               <label>Nom de domaine (Internet) <span class="faint">(optionnel)</span> ${tip('Pour se connecter de partout, pas seulement depuis votre réseau : par exemple sftp.mondomaine.fr. Comme pour un serveur de jeux, le domaine pointe sur l’adresse IP publique de votre box (« DNS uniquement », créé et tenu à jour par le panel si le tunnel Cloudflare est géré depuis le panel), et le port est ouvert dans la box (Paramètres → Gestion de PORT).')}</label>
