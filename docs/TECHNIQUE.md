@@ -70,6 +70,20 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   `AddPortMapping`…), ou guide manuel. Ports voulus : serveurs de jeux + `settings.ports.rules` ; les redirections du
   panel portent le commentaire « AstraPanel · … », les autres ne sont jamais touchées. Le jeton d'application de la
   Freebox reste dans `db.json`, jamais renvoyé au navigateur.
+- Disques (`src/disks.js`, onglet Stockage) : lsblk, classement (système, monté, à formater…). Formatage et montage
+  par l'outil root `deploy/disk.mjs` (`astrapanel-disk.path` / `.service`) : le panel écrit `data/disk-request`,
+  l'outil revérifie tout avec lsblk (jamais un disque système : partition montée hors de `/mnt` ou `/media`, ou
+  mémoire d'échange), puis GPT + ext4, ligne `/etc/fstab` par UUID avec `nofail`, montage dans
+  `/mnt/astrapanel/<nom>`, dossier `astrapanel` au panel ; avancement dans `data/disk-status.json`.
+- Emplacement des applications : `settings.appDirs` (bots, sites, serveurs) pour les nouvelles applications ;
+  `app.base` pour chacune (vide : `data/apps`) ; `POST /api/apps/:id/move` copie le dossier (application arrêtée puis
+  relancée).
+- SFTP (`src/sftp/`) : serveur SSH écrit avec `node:crypto` (curve25519-sha256, clé d'hôte ed25519 dans
+  `data/sftp_host_ed25519.pem`, aes-gcm ou aes-ctr + hmac-sha2), mot de passe du compte, identifiant
+  `pseudo.application`, SFTP v3 limité au dossier de l'application (`resolveInside`, liens symboliques non créés).
+  Testé avec le client OpenSSH (`test/sftp.test.js`).
+- Domaines des applications : `GET /api/domains` propose les zones Cloudflare (mode « Géré depuis le panel ») et les
+  domaines déjà utilisés ; l'interface compose sous-domaine + domaine (`public/js/domain-picker.js`).
 - Liste des applications : rangée par catégorie (`APP_GROUPS` dans `public/js/ui.js` : bots, sites, serveurs), puis
   dans l'ordre choisi par glisser-déposer (`public/js/sortable.js` : souris, appui long au toucher, Alt + flèches).
   Cet ordre est propre à chaque compte : `prefs.appOrder` (identifiants des applications), enregistré par

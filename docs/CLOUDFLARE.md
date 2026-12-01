@@ -162,8 +162,9 @@ est indiqué entre parenthèses).
 ### 5.3 Mettre un site en ligne
 
 1. Ouvrez l'application (le site) dans AstraPanel → onglet **Paramètres**.
-2. Dans **Nom(s) de domaine**, écrivez l'adresse voulue, par exemple `monsite.fr` ou `blog.monsite.fr`.
-   Plusieurs adresses sont possibles, séparées par des virgules : `monsite.fr, www.monsite.fr`.
+2. Dans **Nom(s) de domaine**, tapez le **sous-domaine** (par exemple `www` ou `blog`), choisissez le domaine dans
+   le menu (vos domaines Cloudflare y sont proposés), puis cliquez sur **+** : `blog.monsite.fr` apparaît dans une
+   bulle. Ajoutez-en autant que nécessaire ; la petite croix d'une bulle retire le domaine.
 3. Cliquez sur **Enregistrer**.
 
 Le panel ajoute la route dans le tunnel et crée l'enregistrement DNS (un `CNAME` vers le tunnel, avec le commentaire

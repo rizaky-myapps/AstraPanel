@@ -51,6 +51,7 @@ const ACTIONS = {
   'POST /api/apps': (c) => ({ label: 'Création de l’application', detail: c.result?.app ? TYPE[c.result.app.type] : null }),
   'PATCH /api/apps/:id': (c) => ({ label: 'Modification des paramètres', detail: appChanges(c.body) }),
   'DELETE /api/apps/:id': () => ({ label: 'Suppression de l’application' }),
+  'POST /api/apps/:id/move': (c) => ({ label: 'Déplacement du dossier', detail: c.body?.base || 'dossier du panel (data/apps)' }),
   'POST /api/apps/:id/start': () => ({ label: 'Démarrage' }),
   'POST /api/apps/:id/stop': () => ({ label: 'Arrêt' }),
   'POST /api/apps/:id/restart': () => ({ label: 'Redémarrage' }),
@@ -120,6 +121,14 @@ const ACTIONS = {
   'POST /api/tunnel/sync': () => ({ label: 'Synchronisation des domaines' }),
   'POST /api/tunnel/dns/replace': (c) => ({ label: 'Enregistrement DNS remplacé', detail: c.body?.hostname }),
   'POST /api/tunnel/reset': () => ({ label: 'Configuration du tunnel supprimée' }),
+  'PATCH /api/sftp': (c) =>
+    ({
+      label: 'Serveur SFTP modifié',
+      detail: list([('enabled' in (c.body || {})) && `SFTP ${onOff(c.body.enabled)}`, c.body?.port && `port ${c.body.port}`, 'host' in (c.body || {}) && `adresse : ${c.body.host || 'celle du navigateur'}`].filter(Boolean)),
+    }),
+  // --- Disques (Stockage)
+  'POST /api/disks/format': (c) => ({ label: 'Formatage d’un disque', detail: `${c.body?.device} · nom « ${c.body?.label || 'donnees'} »` }),
+  'POST /api/disks/mount': (c) => ({ label: 'Montage d’un disque', detail: c.body?.device }),
   // --- Gestion des ports de la box
   'POST /api/ports/detect': (c) => ({ label: 'Détection de la box internet', detail: list([c.result?.detected?.label, c.result?.detected?.box].filter(Boolean)) || 'aucune box trouvée' }),
   'PATCH /api/ports': (c) =>
@@ -146,8 +155,8 @@ const CATEGORY = [
   [/^\/api\/(users|auth|account)/, 'compte'],
   [/^\/api\/tunnel/, 'tunnel'],
   [/^\/api\/ports/, 'ports'],
-  [/^\/api\/hardware/, 'machine'],
-  [/^\/api\/(update|settings)/, 'panel'],
+  [/^\/api\/(hardware|disks)/, 'machine'],
+  [/^\/api\/(update|settings|sftp)/, 'panel'],
 ];
 
 export class AuditLog {

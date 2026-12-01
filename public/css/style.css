@@ -7104,3 +7104,269 @@ select option {
 .port-settings .check {
   margin: 0;
 }
+
+/* ---- Stockage : disques, partitions ---- */
+.disk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 14px;
+}
+.disk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  cursor: default;
+  user-select: none;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s,
+    transform 0.15s;
+}
+.disk-card:hover {
+  border-color: var(--border-2);
+  transform: translateY(-1px);
+}
+.disk-card.selected,
+.disk-card:focus-visible {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18);
+  outline: none;
+}
+.disk-card-head,
+.part-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.disk-icon,
+.part-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #38bdf8, #6366f1);
+  color: #fff;
+}
+.disk-icon.kind-usb {
+  background: linear-gradient(135deg, #f59e0b, #ef4444);
+}
+.disk-icon.kind-sd {
+  background: linear-gradient(135deg, #22c55e, #0ea5e9);
+}
+.disk-icon svg,
+.part-icon svg {
+  width: 21px;
+  height: 21px;
+}
+.part-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-fg);
+}
+.disk-card-name,
+.part-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.disk-card-name .hint,
+.part-name .hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.disk-card-size {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.disk-badges,
+.part-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.part-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.part-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+.part-card.openable {
+  cursor: default;
+}
+.part-card.openable:hover {
+  border-color: var(--border-2);
+}
+.part-card:focus-visible {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  outline: none;
+}
+.part-apps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.part-apps svg {
+  width: 15px;
+  height: 15px;
+}
+.disk-job {
+  margin-bottom: 14px;
+  align-items: center;
+}
+.dirs-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dirs-body label svg {
+  width: 15px;
+  height: 15px;
+  vertical-align: -2px;
+  color: var(--accent-fg);
+}
+
+/* ---- Noms de domaine : sous-domaine + domaine + « + », bulles retirables ---- */
+.domain-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.domain-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.domain-chips:empty {
+  display: none;
+}
+.domain-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  border-radius: 8px;
+  background: rgba(var(--accent-rgb), 0.1);
+  color: var(--text);
+  font-size: 13px;
+}
+.domain-chip .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.domain-chip-x {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.domain-chip-x:hover {
+  background: rgba(var(--ink-rgb), 0.1);
+  color: var(--err);
+}
+.domain-chip-x svg {
+  width: 13px;
+  height: 13px;
+}
+.domain-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.domain-add [data-sub] {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.domain-dot {
+  color: var(--muted);
+  font-weight: 700;
+}
+.domain-roots {
+  display: flex;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.domain-roots select,
+.domain-roots input {
+  width: 100%;
+  min-width: 0;
+}
+.domain-root {
+  overflow: hidden;
+  padding: 0 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.domain-add [data-add] {
+  flex: none;
+}
+.domain-picker .error-text {
+  min-height: 0;
+}
+
+/* ---- SFTP ---- */
+.sftp-url {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-2);
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+.sftp-url code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sftp-table td:last-child {
+  overflow-wrap: anywhere;
+}
+.sftp-fp {
+  font-size: 12px;
+}
+.sftp-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 6px;
+}
+.sftp-state .hint code {
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.sftp-modal {
+  max-width: 560px;
+}
+.domain-roots:has(.domain-root) {
+  flex: 0 1 auto;
+}

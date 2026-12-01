@@ -233,10 +233,13 @@ d'écran :
 - en dessous, les **graphiques** du processeur, de la température et de la mémoire, avec le choix de la période :
   **1 h, 12 h, 24 h, 3 j ou 7 j**. Survolez une courbe pour lire la valeur à un instant donné. L'historique se
   remplit au fil du temps (il est conservé 7 jours) ;
-- un clic sur la jauge **Stockage** (administrateurs) ouvre l'explorateur de stockage : la liste des disques de la
-  machine (disque interne, SSD, clé USB…) et, pour chacun, les dossiers et fichiers **triés du plus lourd au plus
-  léger**. Cliquez sur un dossier pour descendre dedans et trouver ce qui prend de la place (les `node_modules`, les
-  journaux, une vieille archive…).
+- un clic sur la jauge **Stockage** (administrateurs) ouvre l'onglet **Stockage** : **tous les disques** de la
+  machine (carte SD, SSD, disque dur, disque USB…), avec leur taille, leur occupation et leurs badges (**Système**,
+  **À formater**, **AstraPanel** s'il contient des applications). **Double-cliquez** sur un disque (un simple appui
+  sur téléphone) pour voir ses **partitions** : système de fichiers, point de montage, place utilisée, applications
+  qui y sont. Double-cliquez sur une partition montée (ou **Contenu**) pour voir ses dossiers et fichiers **triés du
+  plus lourd au plus léger** et trouver ce qui prend de la place (les `node_modules`, les journaux, une vieille
+  archive…). Voir aussi [Disques de données](#disques-de-données--formater-monter-y-mettre-des-applications).
 
 Vos applications sont aussi listées dans le **panneau latéral**, sous **Tableau de bord** et **Paramètres**, rangées par
 catégorie : **Bots**, **Sites** (Node.js et statiques) et **Serveurs** (Minecraft). Pour changer l'ordre, **glissez** une
@@ -259,6 +262,28 @@ vide dans les courbes. 100 % correspond à un cœur de processeur entièrement o
 ![Tableau de bord](images/tableau-de-bord.png)
 
 ![Tableau de bord en thème clair](images/tableau-de-bord-clair.png)
+
+### Disques de données : formater, monter, y mettre des applications
+
+Un disque branché en plus (SSD ou disque USB, second disque dur) sert à AstraPanel une fois au format Linux et
+monté. Dans **Stockage**, ouvrez le disque :
+
+- **Formater** (une partition) ou **Formater le disque** (en entier) : pour un disque vide, ou au format Windows
+  (NTFS, exFAT, FAT). **Tout ce qu'il contient est effacé.** Donnez-lui un nom, tapez le nom affiché (par exemple
+  `sda1`) pour confirmer, puis suivez l'avancement en haut de la page. Le panel crée une partition **ext4**, la monte
+  dans `/mnt/astrapanel/<nom>` à chaque démarrage (même si le disque est débranché, la machine démarre) et y prépare
+  un dossier `astrapanel` pour les applications ;
+- **Monter** : pour une partition déjà au format Linux (ext4, xfs, btrfs) ; rien n'est effacé ;
+- **Préparer pour AstraPanel** : pour une partition déjà montée par le système sous `/mnt` ou `/media`.
+
+Le disque du système (celui de `/`, `/boot`, `/home`…) n'est **jamais** proposé au formatage, ni une partition qui
+contient des applications. Ces opérations passent par un petit service root installé avec le panel
+(`astrapanel-disk`) : après une mise à jour depuis une ancienne version, il est installé par `sudo astrapanel-update`.
+
+Ensuite, **Paramètres → Général → Emplacement des applications** choisit, **pour chaque type** (bots, sites, serveurs
+de jeux), le disque où sont créés les dossiers des nouvelles applications. En changeant, le panel propose de
+**déplacer** aussi les applications existantes : chacune est arrêtée pendant la copie, puis relancée ; l'avancement
+s'affiche dans sa console.
 
 ## 7. Héberger un bot Discord
 
@@ -393,8 +418,9 @@ démarre. Au premier démarrage, le serveur prépare le monde (une à deux minut
 - **Depuis Internet** : le port TCP du serveur (25565) doit être ouvert dans votre box, vers la machine. Le panel
   peut le faire pour vous : voir [9.4](#94-ouvrir-les-ports-de-la-box-gestion-de-port). Sinon, créez la redirection
   dans l'interface de votre box (rubrique NAT / redirection de ports).
-- **Avec un nom de domaine** (par exemple `mc.mondomaine.fr`) : indiquez-le dans le champ **Nom de domaine** du
-  serveur (à la création ou dans l'onglet **Paramètres**). Le tunnel Cloudflare ne transporte que le web, pas
+- **Avec un nom de domaine** (par exemple `mc.mondomaine.fr`) : dans **Nom de domaine** (à la création ou dans
+  l'onglet **Paramètres** du serveur), tapez le **sous-domaine** (`mc`), choisissez le domaine dans le menu s'il y en a
+  plusieurs, puis **+** : le domaine devient une bulle (sa petite croix le retire). Le tunnel Cloudflare ne transporte que le web, pas
   Minecraft : le panel crée donc chez Cloudflare un enregistrement `A` **« DNS uniquement »** (nuage gris) vers
   l'adresse IP publique de votre box, plus un enregistrement `SRV` si le port n'est pas 25565 (les joueurs tapent
   alors seulement `mc.mondomaine.fr`, sans le port). Si votre box change d'adresse IP publique, le panel met
@@ -488,6 +514,22 @@ L'onglet **Fichiers** de chaque application est un gestionnaire de fichiers comp
 - **Ouvrir un fichier** : les fichiers texte et le code s'ouvrent dans l'**éditeur** (numéros de ligne, Ctrl+S pour
   enregistrer, retour à la ligne activable) ; les **images, vidéos et sons** s'ouvrent dans une visionneuse plein
   écran (flèches ← → pour passer au suivant, Échap pour fermer) ; les PDF s'ouvrent dans un nouvel onglet.
+
+**Accès SFTP.** Le bouton **SFTP** de l'onglet **Fichiers** donne l'adresse de l'application, par exemple
+`sftp://admin.mon-bot-1a2b@192.168.1.20:2022`, pour travailler sur ses fichiers avec **FileZilla**, **WinSCP** ou la
+commande `sftp` :
+
+- **identifiant** : votre pseudo, un point, puis l'identifiant de l'application (`admin.mon-bot-1a2b`) ;
+- **mot de passe** : celui de votre compte AstraPanel ;
+- vous ne voyez que le dossier de cette application, et seulement si votre compte y a accès (onglet
+  **Utilisateurs**) ;
+- FileZilla : **Fichier → Gestionnaire de Sites → Nouveau site**, protocole **SFTP**, puis l'hôte, le port,
+  l'identifiant et le mot de passe. À la première connexion, comparez l'empreinte de la clé affichée par le client à
+  celle du bouton **SFTP**.
+
+**Paramètres → Général → SFTP** (administrateurs) l'active ou le désactive, change le **port** (2022 par défaut) et
+l'**adresse affichée** (vide : l'adresse de la machine sur le réseau local). Depuis Internet, ouvrez ce port dans
+**Gestion de PORT** : le tunnel Cloudflare ne transporte pas le SFTP.
 
 ## 11. Mettre vos sites en ligne sur Internet
 
@@ -670,6 +712,10 @@ noms des variables modifiées). Les 10 000 dernières actions sont conservées d
 
   ```bash
   sudo ufw allow from 192.168.1.0/24 to any port 4000:4999 proto tcp
+  ```
+
+  ```bash
+  sudo ufw allow from 192.168.1.0/24 to any port 2022 proto tcp
   ```
 
   ```bash

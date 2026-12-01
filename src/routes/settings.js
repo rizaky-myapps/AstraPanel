@@ -4,10 +4,11 @@ import { bootId, systemInfo } from '../system.js';
 import { RANGE_LIST } from '../metrics.js';
 import { analyze, listMounts } from '../storage.js';
 import { listPanelAssets } from '../http/panel-assets.js';
+import { appLocations } from './disks.js';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-export function settingsRoutes(router, { store, apps, config, metrics, tunnel, updater, publish, audit, hardware }) {
+export function settingsRoutes(router, { store, apps, config, metrics, tunnel, updater, publish, audit, hardware, sftp }) {
   // --- Système, historique, stockage ----------------------------------------
   router.get('/api/system', async () => ({
     ...(await systemInfo(config.dataDir)),
@@ -141,8 +142,17 @@ export function settingsRoutes(router, { store, apps, config, metrics, tunnel, u
 
   // --- Paramètres généraux ------------------------------------------------------
 
+  // Serveur SFTP : adresse et état, pour tous les comptes (adresse SFTP affichée dans chaque application) ;
+  // réglages réservés aux administrateurs
+  router.get('/api/sftp', () => sftp.status());
+  router.patch('/api/sftp', async (ctx) => sftp.update(await ctx.json()), { admin: true });
+
+  // Réglages de l'onglet Général. Jamais de secret (jetons Cloudflare, Freebox…) : seulement ce que la page affiche.
+  const publicSettings = (s = store.data.settings) => ({ panelDomain: s.panelDomain, portRange: s.portRange, appDirs: s.appDirs, sftp: s.sftp });
   router.get('/api/settings', async () => ({
-    settings: store.data.settings,
+    settings: publicSettings(),
+    // emplacements possibles pour les dossiers des applications (disque principal, disques de données préparés)
+    locations: await appLocations(config),
     panel: { version: config.version, port: config.port, dataDir: config.dataDir, node: process.version },
   }), { admin: true });
 
@@ -166,9 +176,20 @@ export function settingsRoutes(router, { store, apps, config, metrics, tunnel, u
       next.portRange = { start, end };
     }
 
+    // emplacement des dossiers des nouvelles applications, par type : un des emplacements proposés, ou null
+    if ('appDirs' in input) {
+      const allowed = new Set((await appLocations(config)).filter((l) => l.id !== 'default').map((l) => l.path));
+      for (const group of ['bots', 'sites', 'servers']) {
+        if (!(group in (input.appDirs || {}))) continue;
+        const value = input.appDirs[group] || null;
+        if (value !== null && (typeof value !== 'string' || !allowed.has(value))) throw new HttpError(400, 'Emplacement inconnu : préparez d’abord le disque (Stockage)');
+        next.appDirs[group] = value;
+      }
+    }
+
     store.data.settings = next;
     store.save();
-    return { settings: next, ...(await publish()) };
+    return { settings: publicSettings(next), ...(await publish()) };
   }, { admin: true });
 
 }

@@ -17,6 +17,7 @@
   `package.json` à la leur ; `sudo astrapanel-update` installe aussi `AstraPanel-Latest`.
 - Pour publier : `./scripts/nouvelle-version.sh` (sans argument : calcule la version suivante, commite
   `package.json`, pousse `AstraPanel-Latest` et `AstraPanel-V.X.Y.Z` en une seule fois).
-- **Claude ne publie pas** : il pousse ses commits uniquement sur sa branche de travail (`claude/…`), sans créer de
-  branche ni toucher à `AstraPanel-Latest`, et ne lance pas `./scripts/nouvelle-version.sh` (ni ne change la
-  `version` de `package.json`) : la publication se fait à part.
+- **Publication par Claude** : il pousse ses commits sur sa branche de travail (`claude/…`) **et** sur
+  `AstraPanel-Latest`, avec la `version` de `package.json` augmentée de 0.0.1 (commit « Version X.Y.Z »), mais il ne
+  crée **pas** la branche `AstraPanel-V.X.Y.Z` (le propriétaire la crée lui-même) : donc pas de
+  `./scripts/nouvelle-version.sh`, qui la créerait.

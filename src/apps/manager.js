@@ -148,8 +148,57 @@ export class AppManager {
     return app;
   }
 
+  // Dossier d'une application : dans son emplacement (app.base, un disque de données), sinon dans data/apps
   dir(app) {
-    return path.join(this.config.appsDir, app.id);
+    return path.join(app.base || this.config.appsDir, app.id);
+  }
+
+  // Emplacement choisi pour les nouvelles applications d'un type (Paramètres → Général), ou null : data/apps
+  baseFor(type) {
+    const group = type === 'bot' ? 'bots' : type === 'minecraft' ? 'servers' : 'sites';
+    return this.store.data.settings.appDirs?.[group] || null;
+  }
+
+  // Déplace le dossier d'une application vers un autre emplacement (null : data/apps). L'application est arrêtée
+  // pendant la copie puis relancée si elle tournait ; suivi dans sa console. Retourne tout de suite.
+  async move(id, base) {
+    const app = this.get(id);
+    const rt = this.rt(id);
+    this.assertIdle(rt);
+    const target = base || null;
+    const from = this.dir(app);
+    const to = path.join(target || this.config.appsDir, app.id);
+    if (from === to) return this.serialize(app);
+    try {
+      await mkdir(path.dirname(to), { recursive: true });
+    } catch (err) {
+      throw new HttpError(500, `Emplacement inaccessible (${path.dirname(to)}) : ${err.code || err.message}`);
+    }
+    if (existsSync(to)) throw new HttpError(409, `Un dossier ${app.id} existe déjà dans ${path.dirname(to)}`);
+    const wasRunning = Boolean(rt.child) || app.desired === 'running';
+    const log = this.logsFor(id);
+    rt.busy = 'move';
+    (async () => {
+      try {
+        if (rt.child) {
+          log.system('Arrêt pour le déplacement du dossier…');
+          await this.terminate(app);
+        }
+        log.system(`Copie du dossier vers ${to}…`);
+        await cp(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+        app.base = target || undefined;
+        this.store.save();
+        await rm(from, { recursive: true, force: true });
+        log.system(`✔ Dossier déplacé : ${to}`);
+      } catch (err) {
+        log.system(`✖ Déplacement impossible : ${err.message}`);
+        if (this.dir(app) !== to) await rm(to, { recursive: true, force: true }).catch(() => {});
+      } finally {
+        rt.busy = null;
+        if (wasRunning && this.find(id) && app.desired === 'running') this.launch(app, { userAction: true }).catch(() => {});
+      }
+    })();
+    return this.serialize(app);
   }
 
   rt(id) {
@@ -409,8 +458,15 @@ export class AppManager {
     if (source === 'git' && !app.git) throw new HttpError(400, 'L’URL du dépôt Git est obligatoire');
     if (mc && !app.mc.eula) throw new HttpError(400, 'Acceptez le CLUF de Minecraft pour créer un serveur');
     if (needsPort(type) && !app.port) app.port = mc ? await this.allocateMinecraftPort() : await this.allocatePort();
+    // emplacement choisi pour ce type d'application (un disque de données), sinon data/apps
+    const base = this.baseFor(type);
+    if (base) app.base = base;
 
-    await mkdir(this.dir(app), { recursive: true });
+    try {
+      await mkdir(this.dir(app), { recursive: true });
+    } catch (err) {
+      throw new HttpError(500, `Impossible de créer le dossier de l’application dans ${path.dirname(this.dir(app))} (${err.code || err.message}) : vérifiez le disque choisi dans Paramètres → Général`);
+    }
     if (source === 'template') {
       await cp(path.join(this.config.templatesDir, TEMPLATES[type].dir), this.dir(app), { recursive: true });
     }
@@ -495,8 +551,11 @@ export class AppManager {
     });
     if (running) return { text: `l'application « ${running.name} » (PID ${owner.pid} : ${cmd})`, app: running.id };
     // processus lancé depuis le dossier d'une appli mais qui n'est plus suivi par le panel (orphelin)
-    const rel = owner.cwd ? path.relative(this.config.appsDir, owner.cwd) : '..';
-    const leftover = !rel.startsWith('..') && !path.isAbsolute(rel) && this.find(rel.split(path.sep)[0]);
+    const inside = (dir) => {
+      const rel = owner.cwd ? path.relative(dir, owner.cwd) : '..';
+      return !rel.startsWith('..') && !path.isAbsolute(rel);
+    };
+    const leftover = this.apps.find((a) => inside(this.dir(a)));
     if (leftover) {
       return {
         text: `un ancien processus de l'application « ${leftover.name} » resté en marche (PID ${owner.pid} : ${cmd})`,

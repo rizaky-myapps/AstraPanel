@@ -50,7 +50,7 @@ esac
 info "Installation des paquets système (git, unzip, outils de compilation)…"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y ca-certificates curl gnupg git zip unzip tar rsync build-essential python3
+apt-get install -y ca-certificates curl gnupg git zip unzip tar rsync build-essential python3 e2fsprogs fdisk
 
 # --- Node.js -----------------------------------------------------------------
 need_node=1
@@ -137,15 +137,18 @@ else
 fi
 
 # Services root déclenchés par le panel (qui tourne sans privilèges) : il crée data/update-request pour une mise à
-# jour, data/reboot-request pour redémarrer la machine (Paramètres → Hardware)
+# jour, data/reboot-request pour redémarrer la machine (Paramètres → Hardware), data/disk-request pour formater ou
+# monter un disque (Stockage)
 mkdir -p /var/lib/astrapanel
 chmod 755 "$INSTALL_DIR/deploy/update.sh" "$INSTALL_DIR/deploy/reboot.sh"
-for unit in astrapanel-update.service astrapanel-update.path astrapanel-reboot.service astrapanel-reboot.path; do
-  sed -e "s|@DIR@|$INSTALL_DIR|g" -e "s|@DATA@|$DATA_DIR|g" "$INSTALL_DIR/deploy/$unit" >"/etc/systemd/system/$unit"
+for unit in astrapanel-update.service astrapanel-update.path astrapanel-reboot.service astrapanel-reboot.path \
+  astrapanel-disk.service astrapanel-disk.path; do
+  sed -e "s|@DIR@|$INSTALL_DIR|g" -e "s|@DATA@|$DATA_DIR|g" -e "s|@NODE@|$NODE_BIN|g" \
+    "$INSTALL_DIR/deploy/$unit" >"/etc/systemd/system/$unit"
 done
 ln -sf "$INSTALL_DIR/deploy/update.sh" /usr/local/bin/astrapanel-update
 systemctl daemon-reload
-for unit in astrapanel-update.path astrapanel-reboot.path; do
+for unit in astrapanel-update.path astrapanel-reboot.path astrapanel-disk.path; do
   systemctl enable "$unit" >/dev/null 2>&1
   systemctl start "$unit"
 done

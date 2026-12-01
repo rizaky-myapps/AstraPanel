@@ -1,4 +1,5 @@
 import { api, qs, upload } from '../api.js';
+import { openSftpInfo } from '../sftp-ui.js';
 import {
   $,
   confirmDialog,
@@ -97,6 +98,7 @@ export function filesTab(el, page, app) {
           </div>
           <span class="spacer"></span>
           <label class="fm-search">${icon('search')}<input type="search" placeholder="Filtrer ce dossier…" value="${st.filter}" data-filter /></label>
+          <button type="button" class="btn btn-sm" data-sftp title="Adresse SFTP de cette application (FileZilla, WinSCP…)">${icon('server')} SFTP</button>
         </div>
         <div class="fm-actions" id="fm-actions"></div>
         <div class="progress hidden" id="fm-progress"><i></i></div>
@@ -621,6 +623,7 @@ export function filesTab(el, page, app) {
     try {
       const dirLink = target.closest('[data-dir]');
       if (dirLink) return await load(dirLink.dataset.dir);
+      if (target.closest('[data-sftp]')) return await openSftpInfo(app);
       if (target.closest('[data-select-all]')) {
         const rows = visible();
         const all = rows.length && rows.every((x) => st.selected.has(x.name));

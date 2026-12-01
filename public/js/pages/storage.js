@@ -1,6 +1,11 @@
 import { api, qs } from '../api.js';
 import { isAdmin } from '../state.js';
-import { $, formatBytes, formatDate, html, icon, pageHero, setHTML, tip } from '../ui.js';
+import { navigate } from '../router.js';
+import { $, formatBytes, formatDate, html, icon, modal, pageHero, setHTML, tip, toast } from '../ui.js';
+
+// Onglet Stockage : les disques de la machine (double-clic pour ouvrir), leurs partitions, puis le contenu d'une
+// partition montée (dossiers et fichiers du plus lourd au plus léger). Formatage et montage passent par le service
+// root astrapanel-disk (voir deploy/disk.mjs).
 
 function usageBar(ratio) {
   const pct = Math.max(0, Math.min(100, ratio * 100));
@@ -9,59 +14,252 @@ function usageBar(ratio) {
 }
 
 const storageHref = (p) => `/storage/${encodeURIComponent(p)}`;
+const diskHref = (name) => `/storage/disque/${encodeURIComponent(name)}`;
+const KIND = {
+  usb: ['usb', 'Disque USB'],
+  sd: ['sdcard', 'Carte SD'],
+  nvme: ['disk', 'SSD NVMe'],
+  ssd: ['disk', 'SSD'],
+  hdd: ['disk', 'Disque dur'],
+  virtual: ['disk', 'Disque virtuel'],
+};
+const STATE = {
+  system: ['st-busy', 'Système'],
+  mounted: ['st-running', 'Monté'],
+  'mounted-foreign': ['st-restarting', 'Monté · format non Linux'],
+  unmounted: ['', 'Non monté'],
+  foreign: ['st-restarting', 'À formater'],
+  empty: ['st-restarting', 'Non formaté'],
+  container: ['', 'LVM / chiffré'],
+};
 
-export async function renderStorage(view, page, encodedPath) {
+// Somme de ce qui est monté sur un disque (pour la barre d'occupation de sa tuile)
+function diskUsage(disk) {
+  const mounted = disk.partitions.filter((p) => p.total);
+  if (!mounted.length) return null;
+  return { used: mounted.reduce((s, p) => s + (p.used || 0), 0), total: mounted.reduce((s, p) => s + p.total, 0) };
+}
+const needsFormat = (disk) => disk.blank || disk.partitions.some((p) => p.state === 'empty' || p.state === 'foreign' || p.state === 'mounted-foreign');
+const diskTitle = (disk) => disk.model || KIND[disk.kind]?.[1] || disk.name;
+
+export async function renderStorage(view, page, param) {
   if (!isAdmin()) {
     setHTML(view, html`<div class="alert warn">${icon('shield')}<div>Cette page est réservée aux administrateurs.</div></div>`);
     return;
   }
-  let current = null;
+  let decoded = null;
   try {
-    current = encodedPath ? decodeURIComponent(encodedPath) : null;
+    decoded = param ? decodeURIComponent(param) : null;
   } catch {
-    current = null;
+    decoded = null;
   }
   const root = document.createElement('div');
   view.replaceChildren(root);
+  if (decoded?.startsWith('disque/')) return diskView(root, page, decoded.slice('disque/'.length));
+  if (decoded) return explorer(root, page, decoded);
+  return disksView(root, page);
+}
+
+// ---- Suivi d'une opération (formatage, montage) ------------------------------------------------------------
+function watchJob(page, box, onDone) {
+  let timer = null;
+  page.onCleanup(() => clearTimeout(timer));
+  const tick = async () => {
+    const { job } = await api.get('/disks/job').catch(() => ({ job: null }));
+    if (!page.active || !box.isConnected) return;
+    if (!job) return setHTML(box, '');
+    const verb = job.action === 'format' ? 'Formatage' : 'Montage';
+    if (job.state === 'pending' || job.state === 'running') {
+      setHTML(box, html`<div class="alert info disk-job"><div class="spinner sm"></div><div><b>${verb} de ${job.device}</b> · ${job.step}…</div></div>`);
+      timer = setTimeout(tick, 1500);
+      return;
+    }
+    await api.del('/disks/job').catch(() => {});
+    if (job.state === 'done') {
+      toast(`${job.device} est prêt : ${job.mount}`);
+      setHTML(box, '');
+    } else {
+      setHTML(box, html`<div class="alert err disk-job">${icon('alert')}<div><b>${verb} de ${job.device} impossible.</b> ${job.message || ''}</div></div>`);
+    }
+    onDone?.();
+  };
+  tick();
+}
+
+// ---- Liste des disques ------------------------------------------------------------------------------------
+async function disksView(root, page) {
   setHTML(
     root,
-    html`<a class="back" href="/home">${icon('back')} Tableau de bord</a>
-      ${pageHero({ icon: 'disk', tone: 'blue', title: 'Stockage', info: 'Les emplacements de stockage de la machine et ce qui y occupe de la place.' })}
-      <div class="grid mounts" id="mounts"><div class="card stat"><div class="spinner sm"></div></div></div>
-      <div id="analysis"></div>`,
+    html`${pageHero({
+        icon: 'disk',
+        tone: 'blue',
+        title: 'Stockage',
+        info: 'Tous les disques de la machine. Double-cliquez sur un disque pour voir ses partitions et ce qu’elles contiennent. Un disque qui n’est pas au format Linux peut être formaté pour qu’AstraPanel l’utilise.',
+        actions: html`<a class="btn btn-sm" href="/storage/" data-apps-dir>${icon('folder')} Dossier des applications</a>`,
+      })}
+      <div id="disk-job"></div>
+      <div class="disk-grid" id="disks"><div class="card stat"><div class="spinner sm"></div></div></div>`,
   );
-
-  const info = await api.get('/storage');
-  if (!page.active) return;
-  setHTML(
-    $('#mounts', root),
-    info.mounts.map((m) => {
-      const active = current && (current === m.mount || current.startsWith(m.mount === '/' ? '/' : `${m.mount}/`));
-      return html`<a class="card stat clickable mount ${active ? 'active' : ''}" href="${storageHref(m.mount)}">
-        <div class="label">${icon('disk')} <span class="mono">${m.mount}</span></div>
-        <div class="value">${formatBytes(m.used)} <small>/ ${formatBytes(m.total)}</small></div>
-        <div class="detail">${formatBytes(m.free)} libres · ${m.device} (${m.fstype})</div>
-        ${usageBar(m.used / m.total)}
-      </a>`;
-    }),
-  );
-
-  const box = $('#analysis', root);
-  if (!current) {
+  const load = async () => {
+    const info = await api.get('/disks');
+    if (!page.active) return;
+    $('[data-apps-dir]', root).setAttribute('href', storageHref(info.appsDir));
     setHTML(
-      box,
-      html`<div class="card empty">
-        <div class="app-icon lg">${icon('disk')}</div>
-        <h2>Choisissez un emplacement ${tip('Cliquez sur un disque pour voir ses dossiers et fichiers, du plus lourd au plus léger.')}</h2>
-        <div class="row" style="justify-content:center">
-          <a class="btn" href="${storageHref(info.appsDir)}">${icon('folder')} Dossier des applications</a>
-          <a class="btn btn-ghost" href="${storageHref(info.dataDir)}">${icon('server')} Données du panel</a>
-        </div>
-      </div>`,
+      $('#disks', root),
+      info.disks.length
+        ? info.disks.map((d) => {
+            const [ic, kindLabel] = KIND[d.kind] || KIND.hdd;
+            const usage = diskUsage(d);
+            const astra = d.partitions.some((p) => p.apps?.length);
+            return html`<div class="card disk-card" role="button" tabindex="0" data-disk="${d.name}" title="Double-cliquez pour ouvrir">
+              <div class="disk-card-head">
+                <span class="disk-icon kind-${d.kind}">${icon(ic)}</span>
+                <div class="disk-card-name"><b class="truncate">${diskTitle(d)}</b><span class="hint">${d.model ? html`${kindLabel} · ` : ''}<span class="mono">${d.path}</span></span></div>
+              </div>
+              <div class="disk-card-size">${formatBytes(d.size)}</div>
+              ${usage ? html`${usageBar(usage.used / usage.total)}<div class="hint">${formatBytes(usage.used)} utilisés sur ${formatBytes(usage.total)}</div>` : html`<div class="bar"><i style="width:0"></i></div><div class="hint">${d.partitions.length ? 'Rien de monté' : 'Aucune partition'}</div>`}
+              <div class="disk-badges">
+                ${d.system ? html`<span class="badge st-busy">Système</span>` : ''}
+                ${needsFormat(d) && !d.system ? html`<span class="badge st-restarting">À formater</span>` : ''}
+                ${astra ? html`<span class="badge st-running">AstraPanel</span>` : ''}
+                <span class="badge plain">${d.partitions.length} partition${d.partitions.length > 1 ? 's' : ''}</span>
+              </div>
+            </div>`;
+          })
+        : html`<div class="card empty"><div class="app-icon lg">${icon('disk')}</div><h2>Aucun disque trouvé</h2></div>`,
     );
-    return;
+  };
+  // double-clic (ou Entrée) pour ouvrir ; sur écran tactile, un simple appui suffit
+  const box = $('#disks', root);
+  const open = (card) => card && navigate(diskHref(card.dataset.disk));
+  box.addEventListener('dblclick', (e) => open(e.target.closest('[data-disk]')));
+  box.addEventListener('click', (e) => {
+    const card = e.target.closest('[data-disk]');
+    if (!card) return;
+    box.querySelectorAll('.disk-card.selected').forEach((c) => c.classList.remove('selected'));
+    card.classList.add('selected');
+    if (matchMedia('(pointer: coarse)').matches) open(card);
+  });
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') open(e.target.closest('[data-disk]'));
+  });
+  watchJob(page, $('#disk-job', root), load);
+  await load();
+}
+
+// ---- Un disque : ses partitions -------------------------------------------------------------------------------
+async function diskView(root, page, name) {
+  setHTML(root, html`<a class="back" href="/storage">${icon('back')} Disques</a><div id="disk-body"><div class="card stat"><div class="spinner sm"></div></div></div>`);
+  let info = null;
+  let disk = null;
+  const body = $('#disk-body', root);
+
+  function partRow(p) {
+    const [cls, label] = STATE[p.state] || ['', p.state];
+    const usage = p.total ? html`${usageBar(p.used / p.total)}<div class="hint">${formatBytes(p.used)} utilisés sur ${formatBytes(p.total)} · ${formatBytes(p.free)} libres</div>` : '';
+    const prepare = p.state === 'mounted' && !p.ready && !p.system;
+    return html`<div class="card part-card ${p.mount ? 'openable' : ''}" data-mount="${p.mount || ''}" ${p.mount ? html`title="Double-cliquez pour voir le contenu" tabindex="0"` : ''}>
+      <div class="part-head">
+        <span class="part-icon">${icon(p.mount ? 'folder' : 'disk')}</span>
+        <div class="part-name">
+          <b>${p.label || p.name}</b>
+          <span class="hint"><span class="mono">${p.path}</span> · ${formatBytes(p.size)}${p.fstype ? html` · <span class="mono">${p.fstype}</span>` : ''}${p.mount ? html` · <span class="mono">${p.mount}</span>` : ''}</span>
+        </div>
+        <span class="badge ${cls}">${label}</span>
+      </div>
+      ${usage}
+      ${p.apps?.length ? html`<div class="part-apps">${icon('box')} ${p.apps.map((a) => html`<a href="/apps/${a.id}">${a.name}</a>`)}</div>` : ''}
+      <div class="part-actions">
+        ${p.mount ? html`<a class="btn btn-sm" href="${storageHref(p.mount)}">${icon('folder')} Contenu</a>` : ''}
+        ${p.state === 'unmounted' && p.canMount ? html`<button class="btn btn-sm btn-primary" data-mount-dev="${p.path}" data-label="${p.label || ''}">${icon('link')} Monter</button>` : ''}
+        ${prepare && p.canMount ? html`<button class="btn btn-sm" data-mount-dev="${p.path}" data-label="${p.label || ''}" title="Crée le dossier « astrapanel » sur ce disque, pour y mettre des applications">${icon('folderPlus')} Préparer pour AstraPanel</button>` : ''}
+        ${p.canFormat && !disk.system ? html`<button class="btn btn-sm ${['empty', 'foreign', 'mounted-foreign'].includes(p.state) ? 'btn-primary' : 'btn-ghost'}" data-format="${p.path}" data-name="${p.name}">${icon('refresh')} Formater</button>` : ''}
+      </div>
+    </div>`;
   }
 
+  function draw() {
+    const [ic, kindLabel] = KIND[disk.kind] || KIND.hdd;
+    setHTML(
+      body,
+      html`${pageHero({
+          icon: ic,
+          tone: 'blue',
+          title: diskTitle(disk),
+          info: 'Les partitions de ce disque. Double-cliquez sur une partition montée pour voir son contenu. « Formater » efface tout et prépare la partition (ou le disque entier) au format Linux ext4, montée automatiquement à chaque démarrage dans /mnt/astrapanel.',
+          meta: html`<span>${kindLabel}</span><span class="mono">${disk.path}</span><span>${formatBytes(disk.size)}</span>${disk.system ? html`<span class="badge st-busy">Système</span>` : ''}`,
+          actions: disk.canFormat && !disk.system ? html`<button class="btn btn-danger btn-sm" data-format="${disk.path}" data-name="${disk.name}">${icon('refresh')} Formater le disque</button>` : '',
+        })}
+        <div id="disk-job"></div>
+        ${disk.system ? html`<div class="alert info">${icon('shield')}<div>Disque système : il contient le système de la machine, il ne peut être ni formaté ni démonté.</div></div>` : ''}
+        ${!info.helper && !disk.system ? html`<div class="alert warn">${icon('alert')}<div>Le service de gestion des disques n’est pas installé : mettez à jour le panel (<code>sudo astrapanel-update</code>) pour formater ou monter un disque.</div></div>` : ''}
+        <div class="part-list">
+          ${disk.partitions.length
+            ? disk.partitions.map(partRow)
+            : html`<div class="card empty"><div class="app-icon lg">${icon('disk')}</div><h2>Ce disque n’est pas formaté</h2>${disk.canFormat ? html`<button class="btn btn-primary" data-format="${disk.path}" data-name="${disk.name}">${icon('refresh')} Formater</button>` : ''}</div>`}
+        </div>`,
+    );
+    watchJob(page, $('#disk-job', body), load);
+  }
+
+  async function load() {
+    info = await api.get('/disks');
+    if (!page.active) return;
+    disk = info.disks.find((d) => d.name === name);
+    if (!disk) return setHTML(body, html`<div class="alert err">${icon('alert')}<div>Disque ${name} introuvable (débranché ?).</div></div>`);
+    draw();
+  }
+
+  body.addEventListener('dblclick', (e) => {
+    const card = e.target.closest('.part-card.openable');
+    if (card && !e.target.closest('button, a')) navigate(storageHref(card.dataset.mount));
+  });
+  body.addEventListener('keydown', (e) => {
+    const card = e.target.closest?.('.part-card.openable');
+    if (e.key === 'Enter' && card === e.target) navigate(storageHref(card.dataset.mount));
+  });
+  body.addEventListener('click', async (e) => {
+    const fmt = e.target.closest('[data-format]');
+    const mnt = e.target.closest('[data-mount-dev]');
+    if (fmt) {
+      const target = fmt.dataset.format;
+      const whole = target === disk.path;
+      const part = disk.partitions.find((p) => p.path === target);
+      await modal({
+        title: whole ? `Formater le disque ${disk.name} ?` : `Formater ${part?.label || part?.name} ?`,
+        confirmLabel: 'Formater',
+        danger: true,
+        body: html`<div class="alert err">${icon('alert')}<div><b>Toutes les données de ${target}</b> (${diskTitle(disk)}, ${formatBytes(whole ? disk.size : part?.size)}) seront effacées définitivement.</div></div>
+          <div class="field"><label for="fmt-label">Nom du disque ${tip('Il sera monté dans /mnt/astrapanel/<nom>, à chaque démarrage de la machine. Lettres, chiffres et tirets.')}</label><input type="text" id="fmt-label" name="label" maxlength="16" value="${part?.label || 'donnees'}" /></div>
+          <div class="field"><label for="fmt-confirm">Pour confirmer, tapez <b class="mono">${fmt.dataset.name}</b></label><input type="text" id="fmt-confirm" name="confirm" autocomplete="off" spellcheck="false" required /></div>`,
+        onConfirm: async (v) => {
+          await api.post('/disks/format', { device: target, label: v.label, confirm: v.confirm.trim() });
+        },
+      }).then((done) => done && draw());
+    } else if (mnt) {
+      await modal({
+        title: `Monter ${mnt.dataset.label || mnt.dataset.mountDev} ?`,
+        confirmLabel: 'Monter',
+        body: html`<p>La partition est montée dans <span class="mono">/mnt/astrapanel/&lt;nom&gt;</span>, à chaque démarrage de la machine, et un dossier <span class="mono">astrapanel</span> y est créé pour les applications. Rien n’est effacé.</p>
+          <div class="field"><label for="mnt-label">Nom</label><input type="text" id="mnt-label" name="label" maxlength="16" value="${mnt.dataset.label || 'donnees'}" /></div>`,
+        onConfirm: async (v) => {
+          await api.post('/disks/mount', { device: mnt.dataset.mountDev, label: v.label });
+        },
+      }).then((done) => done && draw());
+    }
+  });
+  await load();
+}
+
+// ---- Contenu d'un dossier (du plus lourd au plus léger) -----------------------------------------------------------
+async function explorer(root, page, current) {
+  setHTML(
+    root,
+    html`<a class="back" href="/storage">${icon('back')} Disques</a>
+      ${pageHero({ icon: 'folder', tone: 'blue', title: 'Contenu', info: 'Dossiers et fichiers, du plus lourd au plus léger (taille réelle sur le disque, sous-dossiers compris).' })}
+      <div id="analysis"></div>`,
+  );
+  const box = $('#analysis', root);
   const analyze = async (refresh = false) => {
     setHTML(
       box,

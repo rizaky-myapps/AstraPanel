@@ -1440,6 +1440,8 @@ test('le panel ne démarre jamais depuis une de ses applications, ni deux fois s
   const output = log.lines.map((l) => stripAnsi(l.m)).join('\n');
   assert.ok(output.includes(REFUSED_FROM_APP), output);
   assert.ok(!/^AstraPanel \d/m.test(output)); // le panel lancé par l'appli n'a rien démarré
+  // l'application est arrêtée quand le processus se termine, juste après ce message
+  await waitFor(() => ctx.panel.apps.get(sneaky.id).desired === 'stopped' && !ctx.panel.apps.runtime.get(sneaky.id).child, { timeout: 10000 });
   assert.equal(ctx.panel.apps.get(sneaky.id).desired, 'stopped');
   assert.ok(!ctx.panel.apps.runtime.get(sneaky.id).restartTimer);
   assert.ok(!existsSync(path.join(root, 'data', 'panel.pid')));

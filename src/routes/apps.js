@@ -8,6 +8,7 @@ import { HttpError, readBody, receiveToFile, streamLog } from '../http/util.js';
 import { RANGE_LIST } from '../metrics.js';
 import { FLAVORS, listVersions, machineCores, machineMemory } from '../apps/minecraft.js';
 import { publicIp } from '../tunnel.js';
+import { appLocations } from './disks.js';
 
 export function sendDownload(res, file, size, name, type = 'application/octet-stream') {
   res.writeHead(200, {
@@ -19,7 +20,30 @@ export function sendDownload(res, file, size, name, type = 'application/octet-st
   createReadStream(file).pipe(res);
 }
 
-export function appRoutes(router, { apps, appMetrics, config, store, ports }) {
+export function appRoutes(router, { apps, appMetrics, config, store, ports, tunnel }) {
+  // Domaines proposés pour les applications : zones du compte Cloudflare (mode « Géré depuis le panel », gardées
+  // 5 minutes) et domaines déjà utilisés (applications, panel)
+  let zoneCache = { at: 0, names: [] };
+  async function rootDomains(user) {
+    const cf = store.data.settings.tunnel;
+    if (tunnel && cf.mode === 'api' && cf.api?.apiToken && cf.api?.accountId && Date.now() - zoneCache.at > 5 * 60_000) {
+      try {
+        zoneCache = { at: Date.now(), names: (await tunnel.zones(cf.api.accountId)).map((z) => z.name) };
+      } catch {
+        zoneCache = { at: Date.now() - 4 * 60_000, names: zoneCache.names }; // nouvel essai dans une minute
+      }
+    }
+    const roots = new Set(zoneCache.names);
+    // un utilisateur ne voit que les domaines de ses applications (un administrateur : tous, et celui du panel)
+    const mine = user?.role === 'admin' ? apps.apps : apps.apps.filter((a) => apps.canAccess(user, a));
+    const used = [...mine.flatMap((a) => a.domains || []), user?.role === 'admin' ? store.data.settings.panelDomain : ''].filter(Boolean);
+    for (const d of used) {
+      const zone = zoneCache.names.find((z) => d === z || d.endsWith(`.${z}`));
+      roots.add(zone || d.split('.').slice(-2).join('.'));
+    }
+    return [...roots].sort();
+  }
+
   const q = (ctx, key) => ctx.query.get(key) ?? '';
 
   // --- Applications -------------------------------------------------------
@@ -37,6 +61,8 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports }) {
     },
     { admin: true },
   );
+
+  router.get('/api/domains', async (ctx) => ({ domains: await rootDomains(ctx.user) }));
 
   // Serveurs Minecraft : versions disponibles et ressources de la machine (création, réglages)
   router.get('/api/minecraft/versions', async (ctx) => {
@@ -81,6 +107,19 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports }) {
     };
   });
 
+  // dossier de l'application déplacé vers un autre disque (base : un des emplacements proposés, null : data/apps)
+  router.post(
+    '/api/apps/:id/move',
+    async (ctx) => {
+      const { base = null } = await ctx.json();
+      if (base !== null) {
+        const allowed = (await appLocations(config)).filter((l) => l.id !== 'default').map((l) => l.path);
+        if (!allowed.includes(base)) throw new HttpError(400, 'Emplacement inconnu : préparez d’abord le disque (Stockage)');
+      }
+      return { app: await apps.move(ctx.params.id, base) };
+    },
+    { admin: true },
+  );
   router.post('/api/apps/:id/start', (ctx) => apps.start(ctx.params.id));
   router.post('/api/apps/:id/stop', (ctx) => apps.stop(ctx.params.id));
   router.post('/api/apps/:id/restart', (ctx) => apps.restart(ctx.params.id));

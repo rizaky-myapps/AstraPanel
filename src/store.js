@@ -5,6 +5,10 @@ const DEFAULT_SETTINGS = {
   // installer tout seul chaque nouvelle version publiée sur AstraPanel-Latest
   autoUpdate: false,
   portRange: { start: 4000, end: 4999 },
+  // emplacement des dossiers des nouvelles applications, par type (null : data/apps du panel)
+  appDirs: { bots: null, sites: null, servers: null },
+  // serveur SFTP du panel (une adresse par application) ; host : adresse affichée (vide : celle du navigateur)
+  sftp: { enabled: true, port: 2022, host: '' },
   // Tunnel Cloudflare : « token » = géré depuis le site Cloudflare, « api » = géré depuis le panel
   tunnel: {
     enabled: false,

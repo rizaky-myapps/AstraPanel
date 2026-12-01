@@ -11,6 +11,7 @@ import { Metrics } from './metrics.js';
 import { AppMetrics } from './app-metrics.js';
 import { Tunnel } from './tunnel.js';
 import { PortManager } from './nat/index.js';
+import { SftpService } from './sftp/index.js';
 import { Updater } from './update.js';
 import { AuditLog } from './audit.js';
 import { Hardware } from './hardware.js';
@@ -25,6 +26,7 @@ import { accountRoutes } from './routes/account.js';
 import { appRoutes } from './routes/apps.js';
 import { settingsRoutes } from './routes/settings.js';
 import { portRoutes } from './routes/ports.js';
+import { diskRoutes } from './routes/disks.js';
 import { fileRoutes } from './routes/files.js';
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -60,15 +62,18 @@ export function createPanel(cfg = config) {
   // mise à jour automatique lancée par le panel lui-même : notée dans le journal d'activité
   updater.onAutoUpdate = (version) => audit.record({ category: 'panel', label: 'Mise à jour automatique du panel lancée', detail: `vers la version ${version}` });
   const hardware = new Hardware({ config: cfg });
+  // accès SFTP au dossier de chaque application (démarré avec le panel)
+  const sftp = new SftpService({ store, config: cfg, auth, apps, audit });
 
   const router = new Router();
-  const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports };
+  const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp };
   authRoutes(router, deps);
   accountRoutes(router, deps);
   appRoutes(router, deps);
   fileRoutes(router, deps);
   settingsRoutes(router, deps);
   portRoutes(router, deps);
+  diskRoutes(router, deps);
 
   async function handle(req, res) {
     securityHeaders(res);
@@ -133,7 +138,7 @@ export function createPanel(cfg = config) {
   server.requestTimeout = 60 * 60 * 1000; // gros téléversements sur une connexion lente
   server.headersTimeout = 60 * 1000;
 
-  return { server, store, auth, apps, metrics, appMetrics, tunnel, updater, audit, hardware, ports };
+  return { server, store, auth, apps, metrics, appMetrics, tunnel, updater, audit, hardware, ports, sftp };
 }
 
 async function main() {
@@ -153,7 +158,7 @@ async function main() {
   }
 
   const panel = createPanel();
-  const { server, store, auth, apps, metrics, appMetrics, tunnel, updater, ports } = panel;
+  const { server, store, auth, apps, metrics, appMetrics, tunnel, updater, ports, sftp } = panel;
 
   // Premier lancement depuis le démarrage de la machine ? (sans identifiant connu, on considère un simple redémarrage)
   const currentBoot = bootId();
@@ -182,6 +187,11 @@ async function main() {
     apps.bootstrap({ systemBoot });
     // ports de la box : détection de l'opérateur au premier lancement, puis redirections tenues à jour
     ports.bootstrap();
+    sftp.start().then(() => {
+      const s = sftp.status();
+      if (s.running) console.log(`SFTP : port ${s.listenPort}`);
+      else if (s.error) console.error(`SFTP indisponible : ${s.error}`);
+    });
   });
   server.on('error', (err) => {
     console.error(`Impossible de démarrer le serveur : ${err.message}`);
@@ -198,7 +208,7 @@ async function main() {
     appMetrics.stop();
     updater.stop();
     ports.shutdown();
-    await Promise.all([apps.shutdown(), tunnel.shutdown()]);
+    await Promise.all([apps.shutdown(), tunnel.shutdown(), sftp.stop()]);
     process.exit(0);
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));

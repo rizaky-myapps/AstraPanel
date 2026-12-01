@@ -1,0 +1,11 @@
+# Le panel demande le formatage ou le montage d'un disque (onglet Stockage) en créant ce fichier :
+# systemd lance alors astrapanel-disk.service.
+[Unit]
+Description=Surveille les demandes de formatage et de montage de disques envoyées par AstraPanel
+
+[Path]
+PathExists=@DATA@/disk-request
+Unit=astrapanel-disk.service
+
+[Install]
+WantedBy=multi-user.target

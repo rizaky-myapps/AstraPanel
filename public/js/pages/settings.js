@@ -1265,9 +1265,17 @@ async function tunnelTab(el, page) {
 }
 
 // ---- Général ---------------------------------------------------------------------------
+// Emplacement des dossiers des applications, par type (Paramètres → Général)
+const APP_GROUPS_DIRS = [
+  { id: 'bots', label: 'Bots', icon: 'bot', types: ['bot'] },
+  { id: 'sites', label: 'Sites', icon: 'globe', types: ['node', 'static'] },
+  { id: 'servers', label: 'Serveurs de jeux', icon: 'cube', types: ['minecraft'] },
+];
+
 async function generalTab(el, page) {
-  const { settings, panel } = await api.get('/settings');
+  const [{ settings, panel, locations }, sftp] = await Promise.all([api.get('/settings'), api.get('/sftp')]);
   if (!page.active) return;
+  const locLabel = (l) => `${l.label}${l.free ? ` · ${formatBytes(l.free)} libres` : ''}`;
   setHTML(
     el,
     html`<div class="grid grid-2">
@@ -1288,6 +1296,44 @@ async function generalTab(el, page) {
           <div class="form-grid">
             <div class="field"><label>Premier port</label><input type="number" name="start" value="${settings.portRange.start}" min="1024" max="65535" /></div>
             <div class="field"><label>Dernier port</label><input type="number" name="end" value="${settings.portRange.end}" min="1024" max="65535" /></div>
+          </div>
+        </div>
+        <div class="card-foot"><button class="btn" type="submit">${icon('save')} Enregistrer</button></div>
+      </form>
+
+      <form class="card" id="dirs-form">
+        <div class="card-header"><h2>${icon('disk')} Emplacement des applications ${tip(html`Disque où sont créés les dossiers des nouvelles applications, pour chaque type. Les disques proposés sont ceux préparés pour AstraPanel dans <a href="/storage">Stockage</a> (formatés ou montés par le panel). En changeant, le panel propose aussi de déplacer les applications existantes : chacune est arrêtée pendant la copie, puis relancée.`)}</h2></div>
+        <div class="card-body dirs-body">
+          ${APP_GROUPS_DIRS.map(
+            (g) => html`<div class="field">
+              <label for="dir-${g.id}">${icon(g.icon)} ${g.label}</label>
+              <select id="dir-${g.id}" name="${g.id}">
+                ${locations.map((l) => html`<option value="${l.id === 'default' ? '' : l.path}" ${(settings.appDirs?.[g.id] || '') === (l.id === 'default' ? '' : l.path) ? 'selected' : ''}>${locLabel(l)}</option>`)}
+              </select>
+            </div>`,
+          )}
+          ${locations.length < 2 ? html`<div class="hint">${icon('info')} Un seul disque disponible : <a href="/storage">Stockage</a> pour en préparer un autre.</div>` : ''}
+        </div>
+      </form>
+
+      <form class="card" id="sftp-form">
+        <div class="card-header">
+          <h2>${icon('server')} SFTP ${tip(html`Accès aux fichiers de chaque application avec FileZilla, WinSCP ou <code>sftp</code> : adresse dans l’onglet <b>Fichiers</b> de l’application (bouton « SFTP »). Identifiant : <code>pseudo.application</code>, mot de passe : celui du compte AstraPanel ; chacun ne voit que les applications auxquelles il a accès, et seulement leur dossier. Depuis Internet, ouvrez ce port dans Paramètres → Gestion de PORT (le tunnel Cloudflare ne transporte pas le SFTP).`)}</h2>
+          <span class="spacer"></span>
+          <label class="check inline">${toggle('enabled', sftp.enabled, { id: 'sftp-enabled', label: 'SFTP activé' })}</label>
+        </div>
+        <div class="card-body">
+          <div class="form-grid">
+            <div class="field"><label for="sftp-port">Port</label><input id="sftp-port" type="number" name="port" value="${sftp.port}" min="1024" max="65535" /></div>
+            <div class="field"><label for="sftp-host">Adresse affichée ${tip('Adresse de la machine donnée dans les adresses SFTP : son adresse IP sur le réseau local, ou un nom de domaine qui pointe sur votre box (« DNS uniquement »). Vide : l’adresse de la machine sur le réseau local.')}</label><input type="text" id="sftp-host" name="host" class="mono" value="${sftp.host}" placeholder="${sftp.lanIp || '192.168.1.20'}" spellcheck="false" /></div>
+          </div>
+          <div class="sftp-state">
+            ${!sftp.enabled
+              ? html`<span class="badge plain">Désactivé</span>`
+              : sftp.running
+                ? html`<span class="badge st-running">En marche · port ${sftp.listenPort}</span>`
+                : html`<span class="badge st-crashed">Arrêté</span><span class="text-err">${sftp.error || ''}</span>`}
+            <span class="hint">Empreinte : <code>${sftp.fingerprint}</code></span>
           </div>
         </div>
         <div class="card-foot"><button class="btn" type="submit">${icon('save')} Enregistrer</button></div>
@@ -1322,6 +1368,53 @@ async function generalTab(el, page) {
     });
   });
   el.querySelector('[data-copy]')?.addEventListener('click', (e) => copyText(e.currentTarget.dataset.copy));
+
+  // SFTP : activé, port, adresse affichée (le serveur redémarre avec les nouveaux réglages)
+  const saveSftp = (body, done) =>
+    api
+      .patch('/sftp', body)
+      .then((s) => {
+        toast(s.enabled ? (s.running ? done : `SFTP : ${s.error}`) : 'SFTP désactivé', s.enabled && !s.running ? 'err' : 'ok');
+        generalTab(el, page);
+      })
+      .catch((err) => toast(err.message, 'err'));
+  $('#sftp-enabled', el).addEventListener('change', (e) => saveSftp({ enabled: e.target.checked }, 'SFTP activé'));
+  $('#sftp-form', el).addEventListener('submit', (e) => {
+    e.preventDefault();
+    withBusy($('[type=submit]', e.target), () => saveSftp({ port: Number(e.target.port.value), host: e.target.host.value }, 'Réglages SFTP enregistrés'));
+  });
+
+  // Emplacement d'un type d'application : enregistré tout de suite, puis déplacement proposé pour les existantes
+  $('#dirs-form', el).addEventListener('change', async (e) => {
+    const select = e.target;
+    const group = APP_GROUPS_DIRS.find((g) => g.id === select.name);
+    if (!group) return;
+    const base = select.value || null;
+    try {
+      await api.patch('/settings', { appDirs: { [group.id]: base } });
+    } catch (err) {
+      toast(err.message, 'err');
+      return;
+    }
+    const target = locations.find((l) => (l.id === 'default' ? null : l.path) === base);
+    toast(`${group.label} : nouvelles applications dans ${target?.label || 'le disque principal'}`);
+    const elsewhere = state.apps.filter((a) => group.types.includes(a.type) && (a.base || null) !== base);
+    if (!elsewhere.length) return;
+    const ok = await confirmDialog(
+      `Déplacer ${elsewhere.length > 1 ? `les ${elsewhere.length} applications` : 'l’application'} existante${elsewhere.length > 1 ? 's' : ''} ?`,
+      html`${elsewhere.map((a) => html`<b>${a.name}</b>`).reduce((acc, x, i) => html`${acc}${i ? ', ' : ''}${x}`, '')} ${elsewhere.length > 1 ? 'seront copiées' : 'sera copiée'} vers <b>${target?.label || 'le disque principal'}</b>. Pendant la copie, ${elsewhere.length > 1 ? 'elles sont arrêtées puis relancées' : 'elle est arrêtée puis relancée'} ; suivez l’avancement dans la console.`,
+      { confirmLabel: 'Déplacer' },
+    );
+    if (!ok) return;
+    for (const a of elsewhere) {
+      try {
+        await api.post(`/apps/${a.id}/move`, { base });
+      } catch (err) {
+        toast(`${a.name} : ${err.message}`, 'err');
+      }
+    }
+    toast('Déplacement lancé : suivez-le dans la console de chaque application');
+  });
 }
 
 // ---- Gestion de PORT --------------------------------------------------------------------
@@ -1618,7 +1711,7 @@ async function portsTab(el, page) {
     modal({
       title: 'Ouvrir un port',
       confirmLabel: 'Ajouter',
-      body: html`<div class="field"><label for="rule-name">Nom</label><input id="rule-name" name="name" maxlength="40" placeholder="Serveur vocal" required /></div>
+      body: html`<div class="field"><label for="rule-name">Nom</label><input type="text" id="rule-name" name="name" maxlength="40" placeholder="Serveur vocal" required /></div>
         <div class="form-grid">
           <div class="field">
             <label for="rule-proto">Protocole</label>

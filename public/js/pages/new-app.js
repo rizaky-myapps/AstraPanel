@@ -3,6 +3,7 @@ import { refreshApps } from '../state.js';
 import { openOverlay, stepsAt } from '../overlay.js';
 import { $, html, icon, pageHero, routingWarnings, setHTML, tip, toast, toggle } from '../ui.js';
 import { fillVersions, limitPortField, mcFieldsHTML, readMcFields } from '../minecraft-ui.js';
+import { domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
 import { navigate } from '../router.js';
 
 const TYPES = [
@@ -93,8 +94,8 @@ export function renderNewApp(view) {
                       <input id="mc-port" type="number" name="port" value="${f.port}" placeholder="Automatique (25565)" min="1024" max="65535" />
                     </div>
                     <div class="field full">
-                      <label for="mc-domain">Nom de domaine <span class="faint">(optionnel)</span> ${tip('Adresse que les joueurs tapent dans Minecraft, par exemple mc.mondomaine.fr. Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box, tenu à jour si elle change (Paramètres → Tunnel Cloudflare, mode « Géré depuis le panel »). Il faut aussi rediriger le port du serveur vers la machine dans votre box.')}</label>
-                      <input id="mc-domain" type="text" name="domains" class="mono" value="${f.domains}" placeholder="mc.mondomaine.fr" spellcheck="false" />
+                      <label>Nom de domaine <span class="faint">(optionnel)</span> ${tip('Adresse que les joueurs tapent dans Minecraft, par exemple mc.mondomaine.fr : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box, tenu à jour si elle change (Paramètres → Tunnel Cloudflare, mode « Géré depuis le panel »). Le port du serveur doit aussi être ouvert dans votre box (Paramètres → Gestion de PORT).')}</label>
+                      ${domainPickerHTML(f.domains, { placeholder: 'mc' })}
                     </div>
                     <div class="full new-app-toggles">
                       <label class="check">${toggle('autoRestart', f.autoRestart)}<span>Redémarrage automatique ${tip('Relance le serveur s’il plante.')}</span></label>
@@ -134,9 +135,9 @@ export function renderNewApp(view) {
                       <label>Port ${tip(html`Votre code doit écouter sur <code>process.env.PORT</code>. Laissez vide : le panel en choisit un libre.`)}</label>
                       <input type="number" name="port" value="${f.port}" placeholder="Automatique" min="1024" max="65535" />
                     </div>
-                    <div class="field">
-                      <label>Nom(s) de domaine <span class="faint">(optionnel)</span> ${tip('Publié en HTTPS par le tunnel Cloudflare (Paramètres → Tunnel Cloudflare). Plusieurs domaines : séparez-les par des virgules.')}</label>
-                      <input type="text" name="domains" class="mono" value="${f.domains}" placeholder="monsite.fr, www.monsite.fr" spellcheck="false" />
+                    <div class="field full">
+                      <label>Nom(s) de domaine <span class="faint">(optionnel)</span> ${tip('Publiés en HTTPS par le tunnel Cloudflare (Paramètres → Tunnel Cloudflare) : un sous-domaine, le domaine, puis « + ». Ajoutez-en autant que nécessaire.')}</label>
+                      ${domainPickerHTML(f.domains, { placeholder: 'www' })}
                     </div>`
                 : ''}
               ${isMc
@@ -156,6 +157,7 @@ export function renderNewApp(view) {
     );
     // serveur de jeux : seulement les ports joignables depuis Internet (IPv4 partagée)
     if (isMc) limitPortField(root);
+    mountDomainPicker(root.querySelector('.domain-picker'));
   }
 
   // serveur Minecraft : versions disponibles (et mémoire / cœurs de la machine pour les limites)

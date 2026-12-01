@@ -1,0 +1,8 @@
+# Formate ou monte un disque (en root), en vérifiant la demande. Déclenché par astrapanel-disk.path.
+[Unit]
+Description=Formatage et montage de disques demandés depuis AstraPanel
+
+[Service]
+Type=oneshot
+Environment=ASTRA_DATA_DIR=@DATA@
+ExecStart=@NODE@ @DIR@/deploy/disk.mjs

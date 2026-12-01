@@ -5,6 +5,7 @@ import { filesTab } from './files.js';
 import { renderLineChart } from '../chart.js';
 import { newState, renderAnsi } from '../ansi.js';
 import { FLAVOR_LABELS, fillVersions, limitPortField, mcFieldsHTML, mcInfo, readMcFields } from '../minecraft-ui.js';
+import { domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
 import {
   $,
   avatar,
@@ -751,9 +752,9 @@ function settingsTab(el, page, app) {
                   <label>Port</label>
                   <input type="number" name="port" value="${app.port || ''}" min="1024" max="65535" />
                 </div>
-                <div class="field">
-                  <label>Nom(s) de domaine ${tip('Publiés en HTTPS par le tunnel Cloudflare (Paramètres → Tunnel Cloudflare). Plusieurs domaines : séparez-les par des virgules.')}</label>
-                  <input type="text" name="domains" class="mono" value="${app.domains.join(', ')}" placeholder="monsite.fr, www.monsite.fr" spellcheck="false" />
+                <div class="field full">
+                  <label>Nom(s) de domaine ${tip('Publiés en HTTPS par le tunnel Cloudflare (Paramètres → Tunnel Cloudflare) : un sous-domaine, le domaine, puis « + ». La croix d’une bulle retire le domaine. Cliquez ensuite sur Enregistrer.')}</label>
+                  ${domainPickerHTML(app.domains, { placeholder: 'www' })}
                 </div>`
             : ''}
           <div class="full">
@@ -770,6 +771,7 @@ function settingsTab(el, page, app) {
     </div>`,
   );
 
+  mountDomainPicker($('.domain-picker', el));
   $('#settings-form', el).addEventListener('submit', (e) => {
     e.preventDefault();
     const form = e.target;
@@ -826,9 +828,9 @@ async function minecraftSettings(el, page, app) {
               <label for="mc-port">Port ${tip('Les joueurs se connectent avec l’adresse de la machine et ce port. Pour jouer depuis Internet, ce port doit être ouvert dans votre box : Paramètres → Gestion de PORT peut s’en charger.')}</label>
               <input id="mc-port" type="number" name="port" value="${app.port || ''}" min="1024" max="65535" />
             </div>
-            <div class="field">
-              <label for="mc-domain">Nom de domaine ${tip('Adresse que les joueurs tapent dans Minecraft. Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box (plus un enregistrement SRV si le port n’est pas 25565), et le tient à jour si elle change.')}</label>
-              <input id="mc-domain" type="text" name="domains" class="mono" value="${app.domains.join(', ')}" placeholder="mc.mondomaine.fr" spellcheck="false" />
+            <div class="field full">
+              <label>Nom de domaine ${tip('Adresse que les joueurs tapent dans Minecraft : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box (plus un enregistrement SRV si le port n’est pas 25565), et le tient à jour si elle change.')}</label>
+              ${domainPickerHTML(app.domains, { placeholder: 'mc' })}
             </div>
             <div class="full" id="mc-domain-guide"></div>
             <div class="full">
@@ -881,6 +883,7 @@ async function minecraftSettings(el, page, app) {
 
   draw(null);
   limitPortField(el);
+  mountDomainPicker($('.domain-picker', el));
   loadNet();
   fillVersions(el, mc.flavor);
   // limites de la machine (mémoire, cœurs) : connues après le premier chargement
@@ -892,7 +895,7 @@ async function minecraftSettings(el, page, app) {
       const domains = $('#settings-form [name=domains]', el).value;
       draw({ memory: info.memory, cores: info.cores });
       $('#settings-form [name=name]', el).value = keep.name;
-      $('#settings-form [name=domains]', el).value = domains;
+      mountDomainPicker($('.domain-picker', el), domains.split(',').filter(Boolean));
       limitPortField(el);
       fillVersions(el, keep.flavor);
       drawGuide();
