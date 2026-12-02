@@ -804,6 +804,9 @@ administrateur.
   Minecraft, Serveur FiveM) ; un NAS ne se crée que par un administrateur ;
 - **Applications au maximum** et **Serveurs de jeu au maximum** (0 : sans limite), parmi celles qu'il a créées ;
 - **Mémoire par serveur** : la mémoire maximale qu'il peut donner à un serveur Minecraft (0 : sans limite) ;
+- **Cœurs par serveur** : le nombre de cœurs du processeur qu'il peut donner à un serveur Minecraft (0 : sans
+  limite). « Tous » ne lui est plus proposé, et ses serveurs déjà créés sont ramenés à cette limite à leur prochain
+  démarrage (la console l'indique) ;
 - **Accès SFTP et lecteur réseau**, **Statistiques de la machine** (la page Statistiques), **Supprimer ses
   applications** et **Domaine obligatoire** : ses sites et serveurs de jeu doivent avoir un nom de domaine (création
   refusée sans, et impossible de retirer le dernier).

@@ -61,7 +61,10 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
     const app = apps.get(ctx.params.id);
     // variables, dépôt Git ou réglages : chacun son droit
     for (const perm of fieldsPerms(input)) apps.assertPerm(ctx.user, app, perm);
-    if (app.type === 'minecraft') apps.assertRam(ctx.user, input.mc?.ramMax);
+    if (app.type === 'minecraft') {
+      apps.assertRam(ctx.user, input.mc?.ramMax);
+      apps.assertCores(ctx.user, input.mc?.cores);
+    }
     // compte obligé d'utiliser un nom de domaine : il ne peut pas tous les retirer
     if ('domains' in input && ctx.user.role !== 'admin' && accountPerms(ctx.user).requireDomain && app.type !== 'bot' && app.type !== 'nas' && !normalizeDomains(input.domains).length) {
       throw new HttpError(400, 'Votre compte doit utiliser un nom de domaine : gardez-en au moins un');

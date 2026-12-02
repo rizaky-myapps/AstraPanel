@@ -142,7 +142,8 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
 - Champs numériques : `public/js/main.js` ramène toute saisie au-dessus de `max` au maximum (et sous `min` en quittant
   le champ) ; la mémoire d'un serveur Minecraft est bornée par la machine et `perms.maxServerRam`.
   `/api/minecraft/versions` renvoie toujours la mémoire et les cœurs, même si la liste des versions est injoignable.
-- Permissions (`src/perms.js`) : `user.perms` (`createTypes`, `maxApps`, `maxServers`, `maxServerRam`,
+- Permissions (`src/perms.js`) : `user.perms` (`createTypes`, `maxApps`, `maxServers`, `maxServerRam`, `maxServerCores`
+  (vérifié à la création et à la modification, et appliqué au lancement par `effectiveCores` d'après le créateur),
   `remoteFiles`, `systemStats`, `deleteOwn` ; par défaut tout permis, comme avant) et `app.memberPerms[userId]`
   (`console`, `control`, `files`, `env`, `deploy`, `settings`, `stats` ; tout par défaut). `server.js` vérifie le
   droit demandé par la route (`routePerm`), `PATCH /api/apps/:id` celui des champs (`fieldsPerms`) ; SFTP et

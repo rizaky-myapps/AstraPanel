@@ -37,6 +37,11 @@ export function mcFieldsHTML(mc, machine = null) {
   const userMax = state.user?.role !== 'admin' && state.user?.perms?.maxServerRam ? state.user.perms.maxServerRam : null;
   const maxMo = Math.min(machine?.memory || Infinity, userMax || Infinity);
   const maxAttr = Number.isFinite(maxMo) ? html`max="${Math.floor((maxMo / 1024) * 4) / 4}"` : '';
+  // cœurs : limite du compte (« Tous » n'est plus proposé si elle est plus petite que la machine)
+  const userCores = state.user?.role !== 'admin' && state.user?.perms?.maxServerCores ? state.user.perms.maxServerCores : null;
+  const limitCores = userCores && (!machine || userCores < machine.cores) ? userCores : null;
+  const coreCount = limitCores ? (machine ? Math.min(limitCores, machine.cores) : limitCores) : cores;
+  const selectedCores = limitCores && (!mc.cores || mc.cores > limitCores) ? limitCores : mc.cores;
   return html`<div class="field">
       <label for="mc-flavor">Serveur ${tip(html`<b>Paper</b> (recommandé) : plus rapide et compatible avec les plugins Bukkit / Spigot.<br /><b>Forge</b> : serveur moddé ; déposez les mods (.jar) dans le dossier <code>mods</code> (onglet Fichiers), les mêmes que ceux des joueurs.<br /><b>Vanilla</b> : le serveur officiel de Mojang, sans modification.`)}</label>
       <select id="mc-flavor" name="mcFlavor">
@@ -59,10 +64,10 @@ export function mcFieldsHTML(mc, machine = null) {
       <div class="input-unit"><input id="mc-ram-max" type="number" name="ramMax" value="${go(mc.ramMax)}" min="0.5" step="0.25" ${maxAttr} required /><span>Go</span></div>
     </div>
     <div class="field">
-      <label for="mc-cores">Cœurs alloués ${tip('Cœurs du processeur que le serveur peut utiliser. « Tous » : aucune limite.')}</label>
+      <label for="mc-cores">Cœurs alloués ${tip(`Cœurs du processeur que le serveur peut utiliser. « Tous » : aucune limite.${limitCores ? ` Votre compte est limité à ${coresLabel(limitCores)} par serveur.` : ''}`)}</label>
       <select id="mc-cores" name="cores">
-        <option value="0" ${!mc.cores ? 'selected' : ''}>Tous${machine ? ` (${coresLabel(machine.cores)})` : ''}</option>
-        ${Array.from({ length: cores }, (_, i) => i + 1).map((n) => html`<option value="${n}" ${n === mc.cores ? 'selected' : ''}>${coresLabel(n)}</option>`)}
+        ${limitCores ? '' : html`<option value="0" ${!mc.cores ? 'selected' : ''}>Tous${machine ? ` (${coresLabel(machine.cores)})` : ''}</option>`}
+        ${Array.from({ length: coreCount }, (_, i) => i + 1).map((n) => html`<option value="${n}" ${n === selectedCores ? 'selected' : ''}>${coresLabel(n)}</option>`)}
       </select>
     </div>`;
 }

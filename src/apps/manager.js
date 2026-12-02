@@ -8,7 +8,7 @@ import { HttpError } from '../http/util.js';
 import { assertDomainsFree, domainOwner, guessZone, normalizeDomains, webHostFor } from '../domains.js';
 import { LogBuffer, stripAnsi } from './logs.js';
 import { REFUSED_ALREADY_RUNNING, REFUSED_FROM_APP } from '../instance.js';
-import { FLAVORS, MC_DEFAULTS, MC_PORT, cleanMinecraft, download, ensureJava, forgeLaunch, javaBin, launchCommand, resolveServer, serverReady, setServerPort, writeEula } from './minecraft.js';
+import { FLAVORS, MC_DEFAULTS, MC_PORT, cleanMinecraft, machineCores, download, ensureJava, forgeLaunch, javaBin, launchCommand, resolveServer, serverReady, setServerPort, writeEula } from './minecraft.js';
 import { FIVEM_DEFAULTS, FIVEM_PORT, FX_DIR, TXADMIN_PORT, cleanFivem, fivemLaunch, fivemSupported, installFivem, writeServerCfg } from './fivem.js';
 import { APP_PERMS, accountPerms, fullAppPerms } from '../perms.js';
 import { baseEnv, killGroup, pipeOutput, runCommand, runShell } from './process.js';
@@ -451,6 +451,31 @@ export class AppManager {
       throw new HttpError(403, `Limite atteinte : votre compte peut créer ${p.maxServers} serveur${p.maxServers > 1 ? 's' : ''} de jeu au maximum`);
     }
     this.assertRam(user, type === 'minecraft' ? input.mc?.ramMax : null);
+    this.assertCores(user, type === 'minecraft' ? input.mc?.cores : undefined);
+  }
+
+  // Cœurs maximum d'un serveur Minecraft pour ce compte (0 : sans limite). « Tous » (0) n'est permis que si la limite
+  // couvre tous les cœurs de la machine.
+  coresLimit(user) {
+    if (!user || user.role === 'admin') return 0;
+    const max = accountPerms(user).maxServerCores;
+    return max && max < machineCores() ? max : 0;
+  }
+
+  assertCores(user, cores) {
+    if (cores === undefined || cores === null) return;
+    const max = this.coresLimit(user);
+    const n = Number(cores);
+    if (max && (n === 0 || n > max)) throw new HttpError(403, `Cœurs limités à ${max} par serveur pour votre compte`);
+  }
+
+  // Cœurs réellement donnés au serveur : ceux choisis, dans la limite du compte de son créateur (limite posée après coup
+  // comprise)
+  effectiveCores(app) {
+    const owner = this.store.data.users.find((u) => u.id === app.ownerId);
+    const max = this.coresLimit(owner);
+    const cores = app.mc?.cores || 0;
+    return max && (cores === 0 || cores > max) ? max : cores;
   }
 
   // Mémoire maximale d'un serveur Minecraft pour ce compte (0 : sans limite)
@@ -840,6 +865,8 @@ export class AppManager {
     this.applyFields(app, input);
     if (source === 'git' && !app.git) throw new HttpError(400, 'L’URL du dépôt Git est obligatoire');
     if (mc && !app.mc.eula) throw new HttpError(400, 'Acceptez le CLUF de Minecraft pour créer un serveur');
+    // cœurs non choisis (« Tous ») et compte limité : la limite du compte
+    if (mc && input.mc?.cores === undefined) app.mc.cores = this.effectiveCores({ ...app, ownerId: user?.id ?? null });
     if (type === 'fivem' && app.fivem.mode === 'direct' && !app.fivem.licenseKey) throw new HttpError(400, 'Clé de licence obligatoire sans txAdmin : créez-la sur portal.cfx.re (Server Registration Keys)');
     // compte obligé d'utiliser un nom de domaine (Paramètres → Utilisateurs → Permissions)
     if (user && user.role !== 'admin' && accountPerms(user).requireDomain && needsDomain(type) && !app.domains.length) {
@@ -1161,8 +1188,11 @@ export class AppManager {
     let display;
     let spawnCwd = cwd;
     if (app.type === 'minecraft') {
-      ({ command, args } = launchCommand(javaBin(this.runtimeDir, app.mcInstalled.java), app.mc, { flavor: app.mcInstalled.flavor, launch: app.mcInstalled.launch }));
-      const cores = app.mc.cores ? `${app.mc.cores} cœur${app.mc.cores > 1 ? 's' : ''}` : 'tous les cœurs';
+      // cœurs : dans la limite du compte du créateur (Paramètres → Utilisateurs → Permissions)
+      const n = this.effectiveCores(app);
+      if (n !== (app.mc.cores || 0)) log.system(`Cœurs limités à ${n} par serveur pour le compte du créateur`);
+      ({ command, args } = launchCommand(javaBin(this.runtimeDir, app.mcInstalled.java), { ...app.mc, cores: n }, { flavor: app.mcInstalled.flavor, launch: app.mcInstalled.launch }));
+      const cores = n ? `${n} cœur${n > 1 ? 's' : ''}` : 'tous les cœurs';
       const label = app.mcInstalled.flavor === 'forge' ? `Forge ${app.mcInstalled.build} (Minecraft ${app.mcInstalled.version})` : `${FLAVORS[app.mcInstalled.flavor].label} ${app.mcInstalled.version}`;
       display = `${label} (Java ${app.mcInstalled.java}, ${app.mc.ramMin}–${app.mc.ramMax} Mo, ${cores})`;
     } else if (app.type === 'fivem') {

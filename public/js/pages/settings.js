@@ -558,6 +558,7 @@ async function usersTab(el, page) {
             ${number('maxApps', 'Applications au maximum', p.maxApps, 'app.', 'Nombre d’applications que ce compte peut créer, tous types confondus. 0 : sans limite.')}
             ${number('maxServers', 'Serveurs de jeu au maximum', p.maxServers, 'serv.', 'Nombre de serveurs de jeu (Minecraft, FiveM) que ce compte peut créer. 0 : sans limite.')}
             ${number('maxServerRam', 'Mémoire par serveur', p.maxServerRam, 'Mo', 'Mémoire maximale qu’il peut donner à un serveur Minecraft. 0 : sans limite.')}
+            ${number('maxServerCores', 'Cœurs par serveur', p.maxServerCores || 0, 'cœurs', 'Nombre de cœurs du processeur qu’il peut donner à un serveur Minecraft (« Tous » ne lui est plus proposé). Ses serveurs déjà créés sont ramenés à cette limite au prochain démarrage. 0 : sans limite.')}
           </div>
           <div class="perm-grid">
             <label class="check">${toggle('remoteFiles', p.remoteFiles, { sm: true })}<span>Accès SFTP et lecteur réseau ${tip('Se connecter aux fichiers de ses applications depuis un ordinateur (SFTP, lecteur réseau).')}</span></label>
@@ -573,6 +574,7 @@ async function usersTab(el, page) {
               maxApps: Number(values.maxApps) || 0,
               maxServers: Number(values.maxServers) || 0,
               maxServerRam: Number(values.maxServerRam) || 0,
+              maxServerCores: Number(values.maxServerCores) || 0,
               remoteFiles: form.remoteFiles.checked,
               systemStats: form.systemStats.checked,
               deleteOwn: form.deleteOwn.checked,

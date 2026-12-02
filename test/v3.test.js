@@ -401,3 +401,42 @@ test('domaine obligatoire, disponibilité, interrupteurs des ports, blocage, sou
   assert.equal((await ctx.request('DELETE', `/api/apps/${nas.id}`)).status, 200);
   assert.equal((await import('node:fs')).existsSync(dir), false);
 });
+
+test('cœurs maximum par serveur pour un compte', async (t) => {
+  const { machineCores } = await import('../src/apps/minecraft.js');
+  if (machineCores() < 2) return t.skip('un seul cœur sur cette machine');
+  const ctx = await startTestPanel();
+  t.after(() => ctx.close());
+  await ctx.setupAdmin();
+  const adminCookie = ctx.getCookie();
+  await ctx.request('POST', '/api/users', { body: { username: 'bob', password: 'motdepasse456', role: 'user' } });
+  const bob = ctx.panel.store.data.users.find((u) => u.username === 'bob');
+  let res = await ctx.request('PATCH', `/api/users/${bob.id}`, { body: { perms: { maxServerCores: 1 } } });
+  assert.equal(res.data.perms.maxServerCores, 1);
+  assert.equal((await ctx.request('PATCH', `/api/users/${bob.id}`, { body: { perms: { maxServerCores: -2 } } })).status, 400);
+
+  ctx.setCookie('');
+  await ctx.request('POST', '/api/auth/login', { body: { username: 'bob', password: 'motdepasse456' } });
+  const mc = (cores) => ({ eula: true, ramMin: 512, ramMax: 1024, ...(cores === undefined ? {} : { cores }) });
+  // « Tous » ou plus que la limite : refusés
+  res = await ctx.request('POST', '/api/apps', { body: { name: 'A', type: 'minecraft', port: 45000, mc: mc(0), start: false } });
+  assert.equal(res.status, 403);
+  assert.match(res.data.error, /Cœurs limités à 1/);
+  assert.equal((await ctx.request('POST', '/api/apps', { body: { name: 'A', type: 'minecraft', port: 45000, mc: mc(2), start: false } })).status, 403);
+  // sans choix : la limite du compte
+  res = await ctx.request('POST', '/api/apps', { body: { name: 'A', type: 'minecraft', port: 45000, mc: mc(), start: false } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.app.mc.cores, 1);
+  const id = res.data.app.id;
+  assert.equal((await ctx.request('PATCH', `/api/apps/${id}`, { body: { mc: mc(2) } })).status, 403);
+  assert.equal((await ctx.request('PATCH', `/api/apps/${id}`, { body: { mc: mc(1) } })).status, 200);
+
+  // limite posée après coup : un serveur réglé sur « Tous » démarre avec la limite
+  ctx.setCookie(adminCookie);
+  await ctx.request('PATCH', `/api/apps/${id}`, { body: { mc: mc(0) } });
+  const app = ctx.panel.store.data.apps.find((a) => a.id === id);
+  assert.equal(app.mc.cores, 0);
+  assert.equal(ctx.panel.apps.effectiveCores(app), 1);
+  await ctx.request('PATCH', `/api/users/${bob.id}`, { body: { perms: { maxServerCores: 0 } } });
+  assert.equal(ctx.panel.apps.effectiveCores(app), 0);
+});

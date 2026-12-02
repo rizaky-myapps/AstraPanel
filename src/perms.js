@@ -40,12 +40,13 @@ export function fieldsPerms(input = {}) {
 // ---- Droits d'un compte (créer des applications, limites…) ---------------------------------------------
 export const CREATE_TYPES = ['bot', 'node', 'static', 'minecraft', 'fivem'];
 // par défaut, comme avant les permissions : tout créer, sans limite, accès SFTP / lecteur réseau, statistiques
-export const ACCOUNT_DEFAULTS = { createTypes: CREATE_TYPES, maxApps: 0, maxServers: 0, maxServerRam: 0, remoteFiles: true, systemStats: true, deleteOwn: false, requireDomain: false };
+export const ACCOUNT_DEFAULTS = { createTypes: CREATE_TYPES, maxApps: 0, maxServers: 0, maxServerRam: 0, maxServerCores: 0, remoteFiles: true, systemStats: true, deleteOwn: false, requireDomain: false };
 export const ACCOUNT_LABELS = {
   createTypes: 'Types d’applications qu’il peut créer',
   maxApps: 'Nombre maximum d’applications',
   maxServers: 'Nombre maximum de serveurs de jeu',
   maxServerRam: 'Mémoire maximale par serveur Minecraft (Mo)',
+  maxServerCores: 'Cœurs maximum par serveur Minecraft',
   remoteFiles: 'Accès SFTP et lecteur réseau',
   systemStats: 'Voir les statistiques de la machine',
   deleteOwn: 'Supprimer les applications qu’il a créées',
@@ -65,7 +66,7 @@ export function cleanAccountPerms(input = {}, current = {}) {
     if (!Array.isArray(input.createTypes) || input.createTypes.some((t) => !CREATE_TYPES.includes(t))) throw new HttpError(400, 'Types d’applications invalides');
     p.createTypes = [...new Set(input.createTypes)];
   }
-  for (const key of ['maxApps', 'maxServers', 'maxServerRam']) {
+  for (const key of ['maxApps', 'maxServers', 'maxServerRam', 'maxServerCores']) {
     if (key in input) {
       const n = Number(input[key]);
       if (!Number.isInteger(n) || n < 0 || n > 1_000_000) throw new HttpError(400, `${ACCOUNT_LABELS[key]} : nombre entier positif (0 = sans limite)`);
