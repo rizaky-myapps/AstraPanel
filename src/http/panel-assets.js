@@ -10,7 +10,7 @@ const IMPORT_RE = /(\b(?:from|import)\s*\(?\s*)(['"])(\.{1,2}\/[^'"?#]+\.js)\2/g
 
 // Adresses des pages de l'interface (sans « # », voir public/js/router.js) : le navigateur reçoit index.html et
 // l'interface affiche la bonne page (/home, /apps/<id>/console, /settings/compte…).
-export const APP_PATH_RE = /^\/(?:home|new|apps|settings|storage|aide)(?:\/|$)/;
+export const APP_PATH_RE = /^\/(?:home|new|apps|settings|storage|stats|aide)(?:\/|$)/;
 
 export function versionImports(source, version) {
   return source.replace(IMPORT_RE, (_, before, quote, spec) => `${before}${quote}${spec}?v=${encodeURIComponent(version)}${quote}`);

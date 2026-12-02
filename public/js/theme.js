@@ -72,7 +72,27 @@ function syncThemeColor() {
   if (meta) meta.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#0b0c0f';
 }
 
-export function applyAppearance(prefs = {}) {
+// Changement d'apparence : le passage clair / sombre se fait en fondu (View Transitions, sinon transition des couleurs).
+// animate : false au chargement de la page.
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+export function applyAppearance(prefs = {}, { animate = true } = {}) {
+  const before = effectiveTheme();
+  const nextTheme = THEMES.some((t) => t.id === prefs.theme) ? prefs.theme : 'auto';
+  const after = nextTheme === 'auto' ? (systemLight.matches ? 'light' : 'dark') : nextTheme;
+  if (!animate || before === after || reducedMotion.matches || document.visibilityState !== 'visible') return setAppearance(prefs);
+  if (document.startViewTransition) {
+    document.startViewTransition(() => setAppearance(prefs));
+    return undefined;
+  }
+  const root = document.documentElement;
+  root.classList.add('theme-anim');
+  setAppearance(prefs);
+  clearTimeout(applyAppearance.timer);
+  applyAppearance.timer = setTimeout(() => root.classList.remove('theme-anim'), 500);
+  return undefined;
+}
+
+function setAppearance(prefs = {}) {
   const theme = THEMES.some((t) => t.id === prefs.theme) ? prefs.theme : 'auto';
   const accent = ACCENTS.some((a) => a.id === prefs.accent) ? prefs.accent : 'solaire';
   const custom = validCustom(prefs.custom) || DEFAULT_CUSTOM;
@@ -108,7 +128,7 @@ export function initAppearance() {
   } catch {
     saved = null;
   }
-  applyAppearance(saved || {});
+  applyAppearance(saved || {}, { animate: false });
   systemLight.addEventListener('change', () => {
     syncThemeColor();
     window.dispatchEvent(new Event('astra:theme'));

@@ -4,7 +4,7 @@ export function portRoutes(router, { ports, apps }) {
   // serveurs de jeux (leurs ports sont ouverts automatiquement) et état complet
   const full = () => ({
     ...ports.status(),
-    games: apps.apps.filter((a) => a.type === 'minecraft').map((a) => ({ id: a.id, name: a.name, port: a.port })),
+    games: apps.apps.filter((a) => a.type === 'minecraft' || a.type === 'fivem').map((a) => ({ id: a.id, name: a.name, type: a.type, port: a.port, extraPorts: a.extraPorts || [] })),
   });
 
   router.get(
@@ -27,6 +27,17 @@ export function portRoutes(router, { ports, apps }) {
     admin,
   );
   router.post('/api/ports/rules', async (ctx) => (await ports.addRule(await ctx.json()), full()), admin);
+  // port attitré d'un serveur de jeu ouvert ou fermé dans la box
+  router.patch(
+    '/api/ports/extra',
+    async (ctx) => {
+      const { appId, port, open } = await ctx.json();
+      apps.setExtraOpen(String(appId || ''), port, open);
+      await ports.sync();
+      return full();
+    },
+    admin,
+  );
   router.delete('/api/ports/rules/:id', async (ctx) => (await ports.removeRule(ctx.params.id), full()), admin);
 
   // Ports joignables depuis Internet (tous les comptes : champ « Port » des serveurs de jeux)

@@ -21,8 +21,12 @@ test('historique : agrégation par palier et conservation limitée', () => {
   m.add({ cpu: 50, temp: 60, mem: 2000 }, t0 + 15_000); // nouvel intervalle de 10 s
   const h = m.query('1h');
   assert.equal(h.step, 10_000);
-  assert.deepEqual(h.points[0], [t0, 20, 50, 2000]); // moyenne, la température absente est ignorée
-  assert.deepEqual(h.points[1], [t0 + 10_000, 50, 60, 2000]); // intervalle en cours
+  assert.deepEqual(h.points[0], [t0, 20, 50, 2000, null, null]); // moyenne, la température absente est ignorée
+  assert.deepEqual(h.points[1], [t0 + 10_000, 50, 60, 2000, null, null]); // intervalle en cours (pas de trafic mesuré)
+  // trafic réseau (octets/s reçus, envoyés) : moyenne aussi
+  m.add({ cpu: 1, temp: null, mem: 1, rx: 1000, tx: 300 }, t0 + 20_000);
+  m.add({ cpu: 1, temp: null, mem: 1, rx: 3000, tx: 100 }, t0 + 25_000);
+  assert.deepEqual(m.query('1h').points.at(-1).slice(4), [2000, 200]);
   assert.equal(m.query('24h').points.length, 1);
   m.add({ cpu: 1, temp: 1, mem: 1 }, t0 + 2 * 3600_000); // deux heures plus tard
   assert.ok(m.query('1h').points.every((p) => p[0] >= t0 + 3600_000));
@@ -1487,7 +1491,8 @@ test('serveurs Minecraft : versions, Java, téléchargement vérifié, RAM / cœ
   assert.throws(() => mc.cleanMinecraft({ ramMin: 4096, ramMax: 1024 }), /minimale/);
   assert.throws(() => mc.cleanMinecraft({ ramMax: mc.machineMemory() + 1024 }), /trop grande/);
   assert.throws(() => mc.cleanMinecraft({ cores: mc.machineCores() + 1 }), /cœurs/);
-  assert.throws(() => mc.cleanMinecraft({ flavor: 'forge' }), /inconnu/);
+  assert.throws(() => mc.cleanMinecraft({ flavor: 'bukkit' }), /inconnu/);
+  assert.equal(mc.cleanMinecraft({ flavor: 'forge' }).flavor, 'forge');
   assert.throws(() => mc.cleanMinecraft({ version: '1.21"; rm -rf /' }), /invalide/);
   assert.equal(mc.javaLts(16), 17);
   assert.equal(mc.javaFor('1.20.4'), 17);

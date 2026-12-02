@@ -4581,6 +4581,7 @@ textarea:focus {
   --menubar-h: 46px;
   --wall-1: #18141b;
   --wall-2: #0a0b0e;
+  --wall-tint: 0.34;
   --wall-glow-1: 0.34;
   --wall-glow-2: 0.26;
   --wall-glow-3: 0.14;
@@ -4591,6 +4592,7 @@ textarea:focus {
 :root[data-theme='light'] {
   --wall-1: #fbf5f3;
   --wall-2: #edf0f6;
+  --wall-tint: 0.26;
   --wall-glow-1: 0.3;
   --wall-glow-2: 0.24;
   --wall-glow-3: 0.14;
@@ -4611,14 +4613,25 @@ textarea:focus {
   }
 }
 
-/* fond d'écran aux couleurs de l'accent */
+/* fond d'écran : dégradé entre les deux couleurs d'apparence (accent → accent 2), adouci par un grand flou, sur le
+   fond du thème ; les fenêtres en verre dépoli passent par-dessus */
 body {
-  background:
-    radial-gradient(1200px 760px at 12% 8%, rgba(var(--accent-rgb), var(--wall-glow-1)), transparent 62%),
-    radial-gradient(1000px 700px at 92% 95%, rgba(var(--accent-2-rgb), var(--wall-glow-2)), transparent 60%),
-    radial-gradient(760px 520px at 72% 18%, rgba(var(--accent-3-rgb), var(--wall-glow-3)), transparent 60%),
-    linear-gradient(160deg, var(--wall-1), var(--wall-2));
+  background: linear-gradient(160deg, var(--wall-1), var(--wall-2));
   background-attachment: fixed;
+}
+body::before {
+  content: '';
+  position: fixed;
+  inset: -12%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60% 70% at 8% 10%, rgb(var(--accent-rgb)), transparent 72%),
+    radial-gradient(65% 75% at 95% 92%, rgb(var(--accent-2-rgb)), transparent 72%),
+    linear-gradient(135deg, rgb(var(--accent-rgb)) 0%, rgb(var(--accent-3-rgb)) 50%, rgb(var(--accent-2-rgb)) 100%);
+  filter: blur(110px) saturate(1.15);
+  opacity: var(--wall-tint);
+  transform: translateZ(0);
 }
 
 /* structure : barre du haut, panneau latéral, fenêtre */
@@ -6714,6 +6727,24 @@ select option {
 .tone-minecraft {
   background: linear-gradient(135deg, #4ade80, #a16207);
 }
+/* ---- Serveur FiveM : orange de GTA ; NAS : bleu acier ---- */
+.app-icon.fivem {
+  color: #fb923c;
+}
+.app-tile-icon.type-fivem,
+.tone-fivem {
+  background: linear-gradient(135deg, #fb923c, #be123c);
+}
+.app-icon.nas {
+  color: #60a5fa;
+}
+.app-tile-icon.type-nas,
+.tone-nas {
+  background: linear-gradient(135deg, #60a5fa, #334155);
+}
+.app-icon.game {
+  color: #a78bfa;
+}
 /* champ avec unité (mémoire en Go…) */
 .input-unit {
   position: relative;
@@ -7528,5 +7559,232 @@ select option {
   .sftp-table td.sftp-copy {
     width: auto;
     max-width: none;
+  }
+}
+
+/* ---- Droits des membres d'une application ---- */
+.member {
+  flex-wrap: wrap;
+}
+.member-perms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+  font-weight: 400;
+}
+.perm-pill {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-2);
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.member-perm-edit {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 6px 16px;
+  padding: 10px 12px;
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+.member-perm-edit .check {
+  margin: 0;
+}
+
+/* ---- Ports attitrés d'un serveur de jeu ---- */
+.ports-extra select,
+.ports-extra input[type='text'] {
+  min-width: 0;
+  width: 100%;
+  padding: 6px 10px;
+}
+.ports-extra td:nth-child(2) {
+  width: 140px;
+}
+.ports-extra td:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+.ports-extra .port-main td {
+  background: var(--panel-2);
+}
+
+/* ---- Choix du jeu (création d'un serveur) ---- */
+.game-choices .choice .t {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.game-choices .choice .app-icon {
+  width: 28px;
+  height: 28px;
+}
+.game-choices .choice:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.perm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px 16px;
+  margin: 6px 0 14px;
+}
+.perm-grid .check {
+  margin: 0;
+}
+.perms-modal {
+  max-width: 620px;
+}
+.port-extra-toggle td {
+  padding-top: 2px;
+  padding-bottom: 6px;
+}
+.port-extra-row td:first-child {
+  padding-left: 34px;
+}
+.port-extra-row .port-name span {
+  color: var(--muted);
+}
+
+/* ---- Graphique à deux courbes (trafic réseau : reçu / envoyé) ---- */
+.chart .line-b {
+  stroke: var(--series-2, #60a5fa);
+  stroke-dasharray: none;
+  opacity: 0.9;
+}
+.chart-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.chart-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  margin-left: 6px;
+}
+.chart-legend .k-a {
+  background: var(--series);
+}
+.chart-legend .k-b {
+  background: var(--series-2, #60a5fa);
+}
+
+/* ---- Aperçu d'une application au survol ---- */
+.app-peek {
+  position: fixed;
+  z-index: 900;
+  width: 252px;
+  padding: 12px 14px 10px;
+  border-radius: 16px;
+  border: 1px solid var(--border-2);
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px) scale(0.98);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+.app-peek.show {
+  opacity: 1;
+  transform: none;
+}
+.peek-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.peek-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.peek-head b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.peek-type,
+.peek-foot {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.peek-foot {
+  text-align: right;
+  margin-top: 4px;
+}
+.peek-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.5px;
+  margin-top: 6px;
+}
+.peek-row span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.peek-row svg.icon {
+  width: 14px;
+  height: 14px;
+}
+.peek-spark {
+  display: block;
+  width: 100%;
+  height: 46px;
+  margin-top: 2px;
+}
+.peek-spark .line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+}
+.peek-spark .area {
+  fill: var(--accent);
+  fill-opacity: 0.12;
+}
+.peek-empty {
+  font-size: 12px;
+  color: var(--faint);
+  padding: 8px 0;
+}
+
+/* ---- Passage clair / sombre en douceur ---- */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.45s;
+  animation-timing-function: ease;
+}
+/* navigateurs sans View Transitions : couleurs qui glissent le temps du changement */
+html.theme-anim *,
+html.theme-anim *::before,
+html.theme-anim *::after {
+  transition:
+    background-color 0.45s ease,
+    color 0.45s ease,
+    border-color 0.45s ease,
+    fill 0.45s ease,
+    stroke 0.45s ease,
+    box-shadow 0.45s ease,
+    opacity 0.45s ease !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
   }
 }

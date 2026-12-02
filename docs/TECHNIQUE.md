@@ -100,6 +100,42 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   (Windows interroge la racine du site). Interface : `public/js/webdav-ui.js` ; réglage `settings.webdav.enabled` ;
   `public/lecteur-reseau-windows.reg` relève la limite de 50 Mo du client WebDAV de Windows
   (`FileSizeLimitInBytes`).
+- Types d'applications (`src/apps/manager.js`) : `bot`, `node`, `static`, `minecraft`, `fivem` (serveurs de jeux :
+  `GAME_TYPES`, `isGame`) et `nas` (sans processus : `hasProcess`, ni console, ni démarrage, ni variables, ni
+  déploiement). L'interface les présente comme « Serveur de jeu » puis le choix du jeu.
+- Forge (`src/apps/minecraft.js`) : versions d'après `promotions_slim.json` (version conseillée, sinon la plus
+  récente, Minecraft ≥ 1.12), installateur `maven.minecraftforge.net` (empreinte `.sha1`) lancé avec
+  `--installServer` ; lancement par `@libraries/…/unix_args.txt` (1.17+) ou le jar `forge-<mc>-<forge>.jar`
+  (`forgeLaunch`, gardé dans `app.mcInstalled.launch`). Variables `ASTRA_FORGE_PROMOS`, `ASTRA_FORGE_MAVEN`.
+- FiveM (`src/apps/fivem.js`) : FXServer Linux (x86-64 seulement, `fivemSupported`) d'après
+  `changelogs-live.fivem.net/api/changelog/versions/linux/server` (`recommended_download` / `latest_download`),
+  extrait dans `server/`. Mode txAdmin : `run.sh` avec `TXHOST_DATA_PATH` (`txData/`), `TXHOST_TXA_PORT` (premier
+  port attitré), `TXHOST_FXS_PORT` (port du jeu), `TXHOST_MAX_SLOTS`, `TXHOST_DEFAULT_CFXKEY`. Mode server.cfg :
+  `run.sh +exec server.cfg` dans `server-data/` (ressources de `cfx-server-data`), lignes `endpoint_add_*`,
+  `sv_licenseKey`, `sv_hostname`, `sv_maxclients` réécrites à chaque démarrage (`writeServerCfg`). Le jeu est ouvert
+  dans la box en TCP et UDP ; son domaine est « DNS uniquement » (`kind: 'fivem'`, sans SRV). Arrêt : `quit`
+  (server.cfg) ou SIGTERM. Variables `ASTRA_FIVEM_API`, `ASTRA_FIVEM_DATA`.
+- Ports attitrés : `app.extraPorts` (15 × `{ port, label, proto, open }`), bloc libre de préférence juste après le
+  port du serveur (`allocateExtraPorts`, jamais 30120 ni un port d'une autre application, du SFTP ou d'une
+  redirection), réservé au démarrage pour les serveurs plus anciens (`ensureExtraPorts`). `usedPorts()` les compte pour
+  toute attribution. Entrées `kind: 'extra'` de `ports.desired()`, fermées tant que `open` est faux
+  (`PATCH /api/ports/extra`) ; description et protocole par `PATCH /api/apps/:id/ports`. Variable
+  `ASTRA_EXTRA_PORTS` donnée au serveur.
+- Permissions (`src/perms.js`) : `user.perms` (`createTypes`, `maxApps`, `maxServers`, `maxServerRam`,
+  `remoteFiles`, `systemStats`, `deleteOwn` ; par défaut tout permis, comme avant) et `app.memberPerms[userId]`
+  (`console`, `control`, `files`, `env`, `deploy`, `settings`, `stats` ; tout par défaut). `server.js` vérifie le
+  droit demandé par la route (`routePerm`), `PATCH /api/apps/:id` celui des champs (`fieldsPerms`) ; SFTP et
+  lecteur réseau demandent `files` et `remoteFiles`. `serialize(app, user)` ajoute `access` (droits du compte) pour
+  masquer les onglets ; `memberPerms` n'est jamais renvoyé. Créateur et administrateurs : tous les droits.
+- NAS : statistiques de stockage (`src/nas-stats.js`) : `du -s -B1` et `du --inodes` en priorité basse toutes les
+  heures, 30 jours dans `data/nas-stats.json`, espace libre par `statfs` (`GET /api/apps/:id/storage-stats`).
+- Statistiques de la machine (`/stats`, `public/js/pages/stats.js`) : points `[t, cpu, temp, mem, reçu, envoyé]`
+  (`src/metrics.js`), débit réseau d'après `/proc/net/dev` sans les interfaces virtuelles (`networkBytes`).
+  `GET /api/system/metrics` demande `systemStats`. Aperçu au survol (`public/js/app-peek.js`) : 500 ms sur une
+  application, puis `GET /api/apps/:id/metrics?range=1h` (gardé 15 s).
+- Apparence : fond `body::before` (dégradé accent → accent 2, `filter: blur`, opacité `--wall-tint`) ; changement de
+  thème en fondu par `document.startViewTransition` (sinon classe `theme-anim`), sans animation au chargement ni avec
+  `prefers-reduced-motion`.
 - Disque d'une application débranché : un fichier repère (`<montage>/astrapanel/.disque-astrapanel`, posé par le
   panel quand le disque est vraiment monté) prouve sa présence. Vérifié toutes les 5 s (`checkStorage`) : sans lui,
   l'application est arrêtée et mise en pause (`runtime.paused`, `desired` inchangé) ; démarrage, tâches, import,

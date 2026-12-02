@@ -402,11 +402,12 @@ export class Tunnel {
       const hostname = hostnameOf(domain);
       if (seen.has(hostname)) return;
       seen.add(hostname);
-      const service = kind === 'minecraft' ? `minecraft://${hostname}:${port}` : kind === 'sftp' ? `sftp://${hostname}:${port}` : `http://localhost:${port}`;
+      const service = kind === 'minecraft' || kind === 'fivem' || kind === 'sftp' ? `${kind}://${hostname}:${port}` : `http://localhost:${port}`;
       routes.push({ hostname, service, label, kind, port });
     };
     if (settings.panelDomain) add(settings.panelDomain, this.config.port, 'Panel AstraPanel');
-    for (const app of apps) if (app.port) for (const d of app.domains || []) add(d, app.port, app.name, app.type === 'minecraft' ? 'minecraft' : 'http');
+    // serveurs de jeux : domaine « DNS uniquement » vers la box (Minecraft : + SRV si le port n'est pas 25565)
+    for (const app of apps) if (app.port) for (const d of app.domains || []) add(d, app.port, app.name, app.type === 'minecraft' || app.type === 'fivem' ? app.type : 'http');
     // SFTP du panel : comme un serveur de jeux, son domaine pointe directement sur la box (le tunnel ne le transporte pas)
     if (settings.sftp?.enabled && settings.sftp.domain) add(settings.sftp.domain, settings.sftp.port, 'SFTP du panel', 'sftp');
     return routes;
@@ -426,7 +427,7 @@ export class Tunnel {
     if (!tunnelReady && !dnsReady) return { ok: true, skipped: true };
     const all = this.desiredRoutes();
     // serveurs de jeux et SFTP : « DNS uniquement » vers l'adresse IP publique de la box
-    const dnsOnly = (r) => r.kind === 'minecraft' || r.kind === 'sftp';
+    const dnsOnly = (r) => r.kind === 'minecraft' || r.kind === 'fivem' || r.kind === 'sftp';
     const routes = all.filter((r) => !dnsOnly(r));
     const mcRoutes = all.filter(dnsOnly);
     const target = `${api.tunnelId}.cfargotunnel.com`;
@@ -588,7 +589,7 @@ export class Tunnel {
   // Box à adresse IP dynamique : si l'adresse publique change, les domaines Minecraft suivent.
   async watchPublicIp() {
     const { mode, api } = this.settings;
-    if (mode !== 'api' || !api.apiToken || !this.desiredRoutes().some((r) => r.kind === 'minecraft' || r.kind === 'sftp')) return;
+    if (mode !== 'api' || !api.apiToken || !this.desiredRoutes().some((r) => r.kind === 'minecraft' || r.kind === 'fivem' || r.kind === 'sftp')) return;
     let ip;
     try {
       ip = await publicIp();

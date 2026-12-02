@@ -222,3 +222,25 @@ export async function systemInfo(dataDir) {
     addresses: addresses(),
   };
 }
+
+// Trafic réseau total (octets reçus / envoyés depuis le démarrage) des interfaces physiques et Wi-Fi : sans la boucle
+// locale ni les interfaces virtuelles (conteneurs, ponts), qui compteraient deux fois le même trafic.
+const VIRTUAL_IF = /^(lo|veth|docker|br-|virbr|cni|flannel|tailscale|zt|wg|tun|tap)/;
+export async function networkBytes(file = '/proc/net/dev') {
+  let text;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch {
+    return null;
+  }
+  let rx = 0;
+  let tx = 0;
+  for (const line of text.split('\n').slice(2)) {
+    const m = /^\s*([^:\s]+):\s*(.*)$/.exec(line);
+    if (!m || VIRTUAL_IF.test(m[1])) continue;
+    const f = m[2].trim().split(/\s+/).map(Number);
+    rx += f[0] || 0;
+    tx += f[8] || 0;
+  }
+  return { rx, tx };
+}

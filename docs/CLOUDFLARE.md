@@ -292,7 +292,7 @@ Vérifiez chez votre registrar que **seuls** les deux serveurs Cloudflare sont i
 DNSSEC est désactivé. Le changement peut prendre jusqu'à 24 heures.
 
 **L'état du tunnel reste sur « Connexion… ».**
-Vérifiez que la machine a accès à Internet, puis lisez le **journal du tunnel** en bas de la page. Après 5
+Vérifiez que la machine a accès à Internet, puis lisez le **journal du tunnel** (sous les domaines publiés). Après 5
 minutes sans connexion, le panel relance le tunnel automatiquement ; vous pouvez aussi cliquer sur **Redémarrer**.
 
 **Le site affiche une page d'erreur Cloudflare « Bad gateway » (502).**

@@ -473,7 +473,7 @@ async function usersTab(el, page) {
       <div class="card-header">
         <h2>${icon('users')} Utilisateurs ${tip(
           html`<b>Administrateur</b> : accès complet (toutes les applications, paramètres, utilisateurs, mises à jour, tunnel, stockage, machine, journal, suppression d'applications).<br /><br />
-            <b>Utilisateur</b> : voit et gère uniquement les applications qu'il a créées et celles auxquelles on lui a donné accès (onglet « Utilisateurs » de chaque application), ainsi que son mot de passe.<br /><br />
+            <b>Utilisateur</b> : voit et gère uniquement les applications qu'il a créées et celles auxquelles on lui a donné accès (onglet « Utilisateurs » de chaque application), ainsi que son mot de passe. Ce qu'il peut créer (types, nombre d'applications et de serveurs, mémoire) se règle avec le bouton ${icon('shield')} « Permissions ».<br /><br />
             Il reste toujours au moins un administrateur.`,
         )}</h2>
         <span class="spacer"></span>
@@ -491,6 +491,7 @@ async function usersTab(el, page) {
                 <td>
                   <div class="file-actions">
                     <a class="btn btn-ghost btn-sm btn-icon" title="Voir son activité" aria-label="Voir l'activité de ${u.username}" href="/settings/journal/${u.id}">${icon('clock')}</a>
+                    ${u.role === 'admin' ? '' : html`<button class="btn btn-ghost btn-sm btn-icon" title="Permissions" aria-label="Permissions de ${u.username}" data-perms>${icon('shield')}</button>`}
                     <button class="btn btn-ghost btn-sm btn-icon" title="Changer le pseudo" data-rename>${icon('atSign')}</button>
                     <button class="btn btn-ghost btn-sm btn-icon" title="Définir un nouveau mot de passe" data-password>${icon('key')}</button>
                     ${u.id === state.user.id ? '' : html`<button class="btn btn-ghost btn-sm btn-icon" title="Supprimer" data-del>${icon('trash')}</button>`}
@@ -538,6 +539,51 @@ async function usersTab(el, page) {
     }
     const row = e.target.closest('tr[data-id]');
     if (!row) return;
+    if (e.target.closest('[data-perms]')) {
+      const user = users.find((u) => u.id === row.dataset.id);
+      const p = user.perms;
+      const TYPE_LABELS = { bot: 'Bot Discord', node: 'Site Node.js', static: 'Site statique', minecraft: 'Serveur Minecraft', fivem: 'Serveur FiveM' };
+      const number = (name, label, value, unit, help) =>
+        html`<div class="field"><label>${label} ${tip(help)}</label><div class="input-unit"><input type="number" name="${name}" value="${value}" min="0" step="1" /><span>${unit}</span></div></div>`;
+      const saved = await modal({
+        title: `Permissions de ${user.username}`,
+        confirmLabel: 'Enregistrer',
+        cls: 'perms-modal',
+        body: html`<div class="field"><label>Peut créer ${tip('Types d’applications que ce compte peut créer. Un NAS ne se crée que par un administrateur.')}</label>
+            <div class="perm-grid">
+              ${Object.entries(TYPE_LABELS).map(([id, label]) => html`<label class="check">${toggle(`type-${id}`, p.createTypes.includes(id), { sm: true, label })}<span>${label}</span></label>`)}
+            </div>
+          </div>
+          <div class="form-grid">
+            ${number('maxApps', 'Applications au maximum', p.maxApps, 'app.', 'Nombre d’applications que ce compte peut créer, tous types confondus. 0 : sans limite.')}
+            ${number('maxServers', 'Serveurs de jeu au maximum', p.maxServers, 'serv.', 'Nombre de serveurs de jeu (Minecraft, FiveM) que ce compte peut créer. 0 : sans limite.')}
+            ${number('maxServerRam', 'Mémoire par serveur', p.maxServerRam, 'Mo', 'Mémoire maximale qu’il peut donner à un serveur Minecraft. 0 : sans limite.')}
+          </div>
+          <div class="perm-grid">
+            <label class="check">${toggle('remoteFiles', p.remoteFiles, { sm: true })}<span>Accès SFTP et lecteur réseau ${tip('Se connecter aux fichiers de ses applications depuis un ordinateur (SFTP, lecteur réseau).')}</span></label>
+            <label class="check">${toggle('systemStats', p.systemStats, { sm: true })}<span>Statistiques de la machine ${tip('Voir la page Statistiques (processeur, mémoire, réseau de la machine).')}</span></label>
+            <label class="check">${toggle('deleteOwn', p.deleteOwn, { sm: true })}<span>Supprimer ses applications ${tip('Supprimer les applications qu’il a créées (sinon : administrateurs seulement).')}</span></label>
+          </div>
+          <div class="error-text"></div>`,
+        onConfirm: (values, form) =>
+          api.patch(`/users/${user.id}`, {
+            perms: {
+              createTypes: Object.keys(TYPE_LABELS).filter((id) => form[`type-${id}`].checked),
+              maxApps: Number(values.maxApps) || 0,
+              maxServers: Number(values.maxServers) || 0,
+              maxServerRam: Number(values.maxServerRam) || 0,
+              remoteFiles: form.remoteFiles.checked,
+              systemStats: form.systemStats.checked,
+              deleteOwn: form.deleteOwn.checked,
+            },
+          }),
+      });
+      if (saved) {
+        toast(`Permissions de ${user.username} enregistrées`);
+        rerender();
+      }
+      return;
+    }
     if (e.target.closest('[data-rename]')) {
       const renamed = await modal({
         title: `Nouveau pseudo pour ${row.dataset.name}`,
@@ -812,15 +858,14 @@ async function tunnelTab(el, page) {
       </div>`;
   }
 
+  // Tunnel configuré : état, domaines publiés et journal d'abord ; informations du tunnel et boutons pour changer sa
+  // configuration tout en bas. Pas encore configuré : la configuration juste sous l'état.
   function draw() {
-    setHTML(
-      el,
-      html`<div class="stack">
-        <div class="card" id="state-card">${stateCard()}</div>
-
-        <div class="card">
+    const configured = isReady();
+    const routesShown = status.mode === 'api' && Boolean(status.api.tunnelId);
+    const modeCard = html`<div class="card" id="mode-card">
           <div class="card-header">
-            <h2>${icon('sliders')} Mode de gestion ${tip(
+            <h2>${icon('sliders')} ${configured ? 'Configuration du tunnel' : 'Mode de gestion'} ${tip(
               html`Le <b>tunnel Cloudflare</b> met vos sites en ligne sur votre nom de domaine, en HTTPS, <b>sans ouvrir de port sur votre box</b>
                 (il fonctionne même sans IPv4 publique) : la machine garde une connexion sortante vers Cloudflare, qui lui transmet les visites.<br /><br />
                 Avant de commencer, votre nom de domaine doit être ajouté à votre compte Cloudflare (offre gratuite) et marqué « Active » :
@@ -842,14 +887,18 @@ async function tunnelTab(el, page) {
             </div>
           </div>
           <div class="card-body" id="mode-body" style="padding-top:0"></div>
-        </div>
-
-        <div class="card">
+        </div>`;
+    const logCard = html`<div class="card">
           <div class="card-header"><h2>${icon('terminal')} Journal du tunnel</h2></div>
           <div class="console small"><div class="console-output" id="tunnel-log"></div></div>
-        </div>
-
-        ${isReady() || status.api.connected
+        </div>`;
+    setHTML(
+      el,
+      html`<div class="stack">
+        <div class="card" id="state-card">${stateCard()}</div>
+        ${routesShown ? html`<div class="card" id="routes-card">${routesCard()}</div>` : ''}
+        ${configured ? html`${logCard}${modeCard}` : html`${modeCard}${logCard}`}
+        ${configured || status.api.connected
           ? html`<div class="row"><span class="spacer"></span><button class="btn btn-danger btn-sm" data-reset>${icon('trash')} Supprimer la configuration du tunnel</button></div>`
           : ''}
       </div>`,
@@ -867,6 +916,13 @@ async function tunnelTab(el, page) {
       ? html`<div class="row site-links">${sites.map((x) => html`<a class="btn btn-sm" href="/apps/${x.id}/settings">${icon('globe')} ${x.name}${x.domains?.length ? ` · ${x.domains[0]}` : ' : ajouter un domaine'}</a>`)}</div>`
       : html`<p class="hint">Vous n'avez pas encore de site : créez-en un avec <a href="/new">Nouvelle application</a>.</p>`;
   };
+
+  const publishGuide = () => html`<ol class="guide">
+      <li>Ouvrez l'application (le site) dans le panel, onglet <b>Paramètres</b>.</li>
+      <li>Dans <b>Nom(s) de domaine</b>, tapez un sous-domaine, choisissez le domaine, puis <b>+</b>.</li>
+      <li>Cliquez sur <b>Enregistrer</b>. Le panel crée tout seul la route du tunnel et l'enregistrement DNS : le site est en ligne en HTTPS en moins d'une minute, et apparaît dans « Domaines publiés » comme « En ligne ».</li>
+    </ol>
+    ${siteLinks()}`;
 
   const appsTable = () =>
     html`<table class="table compact">
@@ -997,13 +1053,6 @@ async function tunnelTab(el, page) {
           </div>
         </div>
       </form>`;
-    const publishGuide = () => html`<ol class="guide">
-        <li>Ouvrez l'application (le site) dans le panel, onglet <b>Paramètres</b>.</li>
-        <li>Dans <b>Nom(s) de domaine</b>, écrivez l'adresse voulue : <code>monsite.fr</code>, <code>blog.monsite.fr</code>… (plusieurs, séparées par des virgules).</li>
-        <li>Cliquez sur <b>Enregistrer</b>. Le panel crée tout seul la route du tunnel et l'enregistrement DNS : le site est en ligne en HTTPS en moins d'une minute, et apparaît dans « Domaines publiés » comme « En ligne ».</li>
-      </ol>
-      ${siteLinks()}`;
-
     // les volets ouverts restent ouverts quand la page se redessine
     const opened = new Set([...box.querySelectorAll('details[open][data-key]')].map((d) => d.dataset.key));
     const open = (key, byDefault = false) => (opened.has(key) || (byDefault && !box.childElementCount) ? 'open' : '');
@@ -1012,7 +1061,7 @@ async function tunnelTab(el, page) {
       box,
       a.tunnelId
         ? html`<div class="card inner tunnel-summary">
-              <div class="card-header"><h3>${icon('check')} Tunnel prêt</h3><span class="spacer"></span>${connection()}</div>
+              <div class="card-header"><h3>${icon('check')} Tunnel prêt</h3></div>
               <table class="table kv-table">
                 <tbody>
                   <tr><td class="muted">Compte Cloudflare</td><td>${a.accountName || a.accountId}</td></tr>
@@ -1021,11 +1070,6 @@ async function tunnelTab(el, page) {
                 </tbody>
               </table>
             </div>
-            ${routesCard()}
-            <details class="fold" data-key="publish" ${open('publish')}>
-              <summary>${icon('globe')} Mettre un site en ligne</summary>
-              <div class="fold-body">${publishGuide()}</div>
-            </details>
             <details class="fold" data-key="token" ${open('token')}>
               <summary>${icon('key')} Remplacer le jeton d'API ${tip('Utile si le jeton a expiré ou a été supprimé sur Cloudflare. Le tunnel et les domaines restent en place.')}</summary>
               <div class="fold-body">
@@ -1092,32 +1136,14 @@ async function tunnelTab(el, page) {
         refresh(true);
       });
     });
-    box.querySelector('[data-sync]')?.addEventListener('click', (e) =>
-      withBusy(e.currentTarget, async () => {
-        const r = await api.post('/tunnel/sync');
-        if (routingWarnings({ tunnel: r })) toast('Domaines synchronisés');
-        refresh(true);
-      }),
-    );
-    box.querySelectorAll('[data-replace]').forEach((b) =>
-      b.addEventListener('click', async () => {
-        const host = b.dataset.replace;
-        if (!(await confirmDialog('Remplacer l’enregistrement DNS ?', `L'enregistrement DNS actuel de ${host} sera supprimé et remplacé par celui du tunnel.`, { danger: true, confirmLabel: 'Remplacer' }))) return;
-        await withBusy(b, async () => {
-          const r = await api.post('/tunnel/dns/replace', { hostname: host });
-          routingWarnings({ tunnel: r });
-          refresh(true);
-        });
-      }),
-    );
   }
 
   function routesCard() {
     const synced = new Map((status.lastSync?.routes || []).map((r) => [r.hostname, r]));
     const STATUS = { ok: ['st-running', 'En ligne'], conflict: ['st-crashed', 'Conflit DNS'], 'no-zone': ['st-restarting', 'Domaine inconnu'], error: ['st-crashed', 'Erreur'] };
-    return html`<div class="card inner">
+    return html`
       <div class="card-header">
-        <h3>${icon('globe')} Domaines publiés</h3>
+        <h2>${icon('globe')} Domaines publiés</h2>
         <span class="spacer"></span>
         ${status.lastSync ? html`<span class="hint hide-sm">Synchronisé à ${formatTime(status.lastSync.at)}</span>` : ''}
         <button class="btn btn-sm" data-sync>${icon('refresh')} Synchroniser</button>
@@ -1151,7 +1177,12 @@ async function tunnelTab(el, page) {
           </tbody>
         </table>
       </div>
-    </div>`;
+      <div class="card-body routes-publish">
+        <details class="fold" data-key="publish">
+          <summary>${icon('globe')} Mettre un site en ligne</summary>
+          <div class="fold-body">${publishGuide()}</div>
+        </details>
+      </div>`;
   }
 
   function openLog() {
@@ -1233,6 +1264,26 @@ async function tunnelTab(el, page) {
       });
       return;
     }
+    const sync = e.target.closest('[data-sync]');
+    if (sync) {
+      await withBusy(sync, async () => {
+        const r = await api.post('/tunnel/sync');
+        if (routingWarnings({ tunnel: r })) toast('Domaines synchronisés');
+        refresh(true);
+      });
+      return;
+    }
+    const replace = e.target.closest('[data-replace]');
+    if (replace) {
+      const host = replace.dataset.replace;
+      if (!(await confirmDialog('Remplacer l’enregistrement DNS ?', `L'enregistrement DNS actuel de ${host} sera supprimé et remplacé par celui du tunnel.`, { danger: true, confirmLabel: 'Remplacer' }))) return;
+      await withBusy(replace, async () => {
+        const r = await api.post('/tunnel/dns/replace', { hostname: host });
+        routingWarnings({ tunnel: r });
+        refresh(true);
+      });
+      return;
+    }
     const restart = e.target.closest('[data-restart]');
     if (restart) {
       await withBusy(restart, async () => {
@@ -1297,7 +1348,8 @@ function sftpRemote(sftp) {
 const APP_GROUPS_DIRS = [
   { id: 'bots', label: 'Bots', icon: 'bot', types: ['bot'] },
   { id: 'sites', label: 'Sites', icon: 'globe', types: ['node', 'static'] },
-  { id: 'servers', label: 'Serveurs de jeux', icon: 'cube', types: ['minecraft'] },
+  { id: 'servers', label: 'Serveurs de jeux', icon: 'cube', types: ['minecraft', 'fivem'] },
+  { id: 'nas', label: 'NAS', icon: 'disk', types: ['nas'] },
 ];
 
 async function generalTab(el, page) {
@@ -1497,6 +1549,7 @@ async function portsTab(el, page) {
   if (!page.active) return;
   let fbx = null; // connexion du panel à la Freebox
   let poll = null;
+  const openExtras = new Set(); // serveurs dont les ports attitrés sont dépliés
   page.onCleanup(() => clearTimeout(poll));
   const set = (next) => {
     data = next;
@@ -1581,14 +1634,35 @@ async function portsTab(el, page) {
     if (!routes.length) {
       return html`<tr><td colspan="6" class="muted">Aucun port à ouvrir ${tip('Les serveurs de jeux apparaissent ici tout seuls. Pour un autre programme de cette machine, cliquez sur « Ajouter ».')}</td></tr>`;
     }
-    return routes.map((r) => {
+    // ports attitrés d'un serveur : repliés sous sa ligne, fermés tant qu'ils ne sont pas cochés
+    const extrasOf = (appId) => routes.filter((x) => x.kind === 'extra' && x.appId === appId);
+    const extraRow = (r) => {
+      const [cls, label] = PORT_STATUS[r.status] || ['', r.status];
+      const port = r.key.split(':').pop();
+      return html`<tr class="port-extra-row">
+        <td><span class="port-name">${icon('link')}<span>${r.label.split(' · ').slice(1).join(' · ') || `Port ${port}`}</span></span></td>
+        <td class="hide-sm">${PROTO_LABEL[r.proto] || r.proto}</td>
+        <td><b>${r.port}</b></td>
+        <td class="hide-sm">${data.sync.lanIp ? html`<code>${data.sync.lanIp}:${r.lanPort}</code>` : r.lanPort}</td>
+        <td><span class="badge ${cls}">${label}</span>${r.message && r.open && r.message !== data.sync.error ? html`<div class="hint">${r.message}</div>` : ''}</td>
+        <td class="port-actions"><span title="${r.open ? 'Fermer sur Internet' : 'Ouvrir sur Internet'}">${toggle(`extra-${r.appId}-${port}`, r.open, { sm: true, label: `Ouvrir le port ${r.port} sur Internet` })}</span></td>
+      </tr>`;
+    };
+    return routes.filter((r) => r.kind !== 'extra').map((r) => {
       const [cls, label] = PORT_STATUS[r.status] || ['', r.status];
       const game = r.kind === 'game';
       const sftpRow = r.kind === 'sftp';
+      const gameApp = game ? state.apps.find((a) => a.id === r.appId) : null;
+      const extras = game ? extrasOf(r.appId) : [];
+      const opened = extras.filter((x) => x.open).length;
+      const extrasHTML = extras.length
+        ? html`<tr class="port-extra-toggle"><td colspan="6"><button type="button" class="btn btn-ghost btn-sm" data-extras="${r.appId}" aria-expanded="${openExtras.has(r.appId)}">${icon(openExtras.has(r.appId) ? 'chevronDown' : 'chevronRight')} ${extras.length} ports attitrés · ${opened ? `${opened} ouvert${opened > 1 ? 's' : ''}` : 'tous fermés'}</button> ${tip('Ports réservés à ce serveur (plugins, voix, RCON, txAdmin…), décrits dans son onglet Ports. Cochez ceux à ouvrir dans la box.')}</td></tr>
+            ${openExtras.has(r.appId) ? extras.map(extraRow) : ''}`
+        : '';
       return html`<tr>
         <td>
-          <span class="port-name">${icon(game ? 'cube' : sftpRow ? 'server' : 'link')}<b>${r.label}</b></span>
-          <div class="hint">${game ? 'Serveur Minecraft' : sftpRow ? 'Accès aux fichiers (domaine réglé)' : 'Ajouté à la main'}</div>
+          <span class="port-name">${icon(game ? (gameApp?.type === 'fivem' ? 'car' : 'cube') : sftpRow ? 'server' : 'link')}<b>${r.label}</b></span>
+          <div class="hint">${game ? (gameApp?.type === 'fivem' ? 'Serveur FiveM' : 'Serveur Minecraft') : sftpRow ? 'Accès aux fichiers (domaine réglé)' : 'Ajouté à la main'}</div>
         </td>
         <td class="hide-sm">${PROTO_LABEL[r.proto] || r.proto}</td>
         <td><b>${r.port}</b></td>
@@ -1604,7 +1678,7 @@ async function portsTab(el, page) {
             ? html`<span title="${r.open ? 'Fermer sur Internet' : 'Ouvrir sur Internet'}">${toggle(`open-${sftpRow ? 'sftp' : r.appId}`, r.open, { sm: true, label: `Ouvrir ${r.label} sur Internet` })}</span>`
             : html`<button class="btn btn-ghost btn-sm btn-icon" data-del-rule="${r.ruleId}" title="Retirer cette redirection" aria-label="Retirer ${r.label}">${icon('trash')}</button>`}
         </td>
-      </tr>`;
+      </tr>${extrasHTML}`;
     });
   }
 
@@ -1691,7 +1765,14 @@ async function portsTab(el, page) {
     const t = e.target;
     if (t.name === 'enabled') patch({ enabled: t.checked }, t.checked ? 'Ouverture automatique des ports activée' : 'Ouverture automatique des ports désactivée');
     else if (t.name === 'method') patch({ method: t.value }, 'Méthode enregistrée');
-    else if (t.name?.startsWith('open-')) {
+    else if (t.name?.startsWith('extra-')) {
+      // port attitré d'un serveur : ouvert ou fermé dans la box
+      const [, appId, port] = /^extra-(.+)-(\d+)$/.exec(t.name) || [];
+      withBusy(t, async () => {
+        set(await api.patch('/ports/extra', { appId, port: Number(port), open: t.checked }));
+        toast(t.checked ? `Port ${port} ouvert` : `Port ${port} fermé`);
+      });
+    } else if (t.name?.startsWith('open-')) {
       const id = t.name.slice(5);
       const skip = new Set(data.skip);
       if (t.checked) skip.delete(id);
@@ -1703,6 +1784,13 @@ async function portsTab(el, page) {
   el.addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.matches('[data-extras]')) {
+      const id = b.dataset.extras;
+      if (openExtras.has(id)) openExtras.delete(id);
+      else openExtras.add(id);
+      draw();
+      return;
+    }
     if (b.matches('[data-detect]')) {
       await withBusy(b, async () => {
         b.textContent = 'Détection…';

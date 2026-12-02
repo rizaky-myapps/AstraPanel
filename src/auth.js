@@ -3,6 +3,7 @@ import path from 'node:path';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { HttpError, isHttps, parseCookies } from './http/util.js';
+import { accountPerms } from './perms.js';
 
 const scrypt = promisify(crypto.scrypt);
 const COOKIE = 'astra_session';
@@ -244,6 +245,8 @@ export function publicUser(user) {
     role: user.role,
     createdAt: user.createdAt,
     avatar: user.avatar?.v || null,
+    // ce que le compte peut faire (créer des applications, limites…) : tout pour un administrateur
+    perms: accountPerms(user),
     // apparence choisie par le compte (thème clair / sombre / automatique, couleur d'accent) et ordre des applications
     prefs: {
       theme: user.prefs?.theme || 'auto',

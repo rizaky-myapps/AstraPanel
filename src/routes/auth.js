@@ -2,6 +2,7 @@ import { rmSync } from 'node:fs';
 import { avatarPath } from './account.js';
 import { HttpError } from '../http/util.js';
 import { publicUser } from '../auth.js';
+import { cleanAccountPerms } from '../perms.js';
 
 
 export function authRoutes(router, { auth, store, apps, audit, config }) {
@@ -86,7 +87,12 @@ export function authRoutes(router, { auth, store, apps, audit, config }) {
     '/api/users/:id',
     async (ctx) => {
       const user = findUser(ctx.params.id);
-      const { role, password, username } = await ctx.json();
+      const { role, password, username, perms } = await ctx.json();
+      // permissions du compte (créer des applications, limites…) ; sans effet pour un administrateur
+      if (perms !== undefined) {
+        user.perms = cleanAccountPerms(perms, user.perms);
+        store.save();
+      }
       if (username !== undefined && username !== user.username) await auth.renameUser(user, String(username).trim(), { checkPassword: false });
       await auth.updateUser(user, { role, password });
       // l'admin qui change son propre mot de passe reste connecté

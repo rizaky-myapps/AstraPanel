@@ -2,6 +2,7 @@ import { HttpError, streamLog } from '../http/util.js';
 import { normalizeDomains } from '../domains.js';
 import { bootId, systemInfo } from '../system.js';
 import { RANGE_LIST } from '../metrics.js';
+import { accountPerms } from '../perms.js';
 import { analyze, listMounts } from '../storage.js';
 import { listPanelAssets } from '../http/panel-assets.js';
 import { appLocations } from './disks.js';
@@ -16,6 +17,7 @@ export function settingsRoutes(router, { store, apps, config, metrics, tunnel, u
   }));
 
   router.get('/api/system/metrics', (ctx) => {
+    if (!accountPerms(ctx.user).systemStats) throw new HttpError(403, 'Votre compte n’a pas accès aux statistiques de la machine');
     const data = metrics.query(ctx.query.get('range') || '1h');
     if (!data) throw new HttpError(400, `Période inconnue (${RANGE_LIST})`);
     return data;
@@ -184,7 +186,7 @@ export function settingsRoutes(router, { store, apps, config, metrics, tunnel, u
     // emplacement des dossiers des nouvelles applications, par type : un des emplacements proposés, ou null
     if ('appDirs' in input) {
       const allowed = new Set((await appLocations(config)).filter((l) => l.id !== 'default').map((l) => l.path));
-      for (const group of ['bots', 'sites', 'servers']) {
+      for (const group of ['bots', 'sites', 'servers', 'nas']) {
         if (!(group in (input.appDirs || {}))) continue;
         const value = input.appDirs[group] || null;
         if (value !== null && (typeof value !== 'string' || !allowed.has(value))) throw new HttpError(400, 'Emplacement inconnu : préparez d’abord le disque (Stockage)');

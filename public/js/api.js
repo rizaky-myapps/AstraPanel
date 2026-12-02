@@ -15,7 +15,11 @@ async function request(method, path, body) {
   const res = await fetch(`/api${path}`, init);
   const data = res.headers.get('content-type')?.includes('application/json') ? await res.json() : null;
   if (res.status === 401 && !path.startsWith('/auth/')) onUnauthorized();
-  if (!res.ok) throw new Error(data?.error || `Erreur ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data?.error || `Erreur ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 

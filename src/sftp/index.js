@@ -7,6 +7,7 @@ import { assertDomainsFree, normalizeDomains } from '../domains.js';
 import { SshConnection, hostKeyInfo } from './ssh.js';
 import { sftpSession } from './sftp.js';
 import { firstLanIpv4 } from '../nat/lan.js';
+import { accountPerms } from '../perms.js';
 
 // Serveur SFTP du panel : chaque application a son adresse, sftp://<pseudo>.<application>@<machine>:<port>.
 // Connexion avec le mot de passe du compte du panel ; seuls les comptes qui ont accès à l'application entrent,
@@ -97,7 +98,8 @@ export class SftpService {
     if (!parsed) return fail();
     const user = await this.auth.login(parsed.username, password);
     const app = user && this.apps.find(parsed.appId);
-    if (!user || !app || !this.apps.canAccess(user, app)) return fail();
+    // accès à distance permis pour ce compte, et droit de gérer les fichiers de cette application
+    if (!user || !app || !this.apps.can(user, app, 'files') || !accountPerms(user).remoteFiles) return fail();
     this.auth.resetRateLimit(`sftp:${ip}`);
     this.audit?.record({ user, ip, category: 'fichiers', label: 'Connexion SFTP', app });
     return { user, app };

@@ -1,53 +1,9 @@
 import { api } from '../api.js';
 import { isAdmin, onAppsChange, saveAppOrder, sortedApps, state } from '../state.js';
 import { makeSortable } from '../sortable.js';
-import { renderLineChart } from '../chart.js';
 import { $, TYPE_INFO, appGroup, formatBytes, formatDuration, formatPercent, html, icon, setHTML, statusOf, toast } from '../ui.js';
 
-const RANGES = [
-  { id: '1h', label: '1 h', refresh: 10_000 },
-  { id: '12h', label: '12 h', refresh: 60_000 },
-  { id: '24h', label: '24 h', refresh: 60_000 },
-  { id: '3j', label: '3 j', refresh: 120_000 },
-  { id: '7j', label: '7 j', refresh: 120_000 },
-];
-
 const num = (v, d = 1) => v.toFixed(d).replace('.', ',');
-
-// Les trois courbes : processeur, température, mémoire
-const SERIES = [
-  {
-    id: 'cpu',
-    title: 'Processeur',
-    icon: 'cpu',
-    index: 1,
-    format: (v, tick) => (tick ? `${v} %` : formatPercent(v)),
-    domain: () => [0, 100],
-  },
-  {
-    id: 'temp',
-    title: 'Température',
-    icon: 'thermo',
-    index: 2,
-    format: (v, tick) => (tick ? `${v}°` : `${num(v)} °C`),
-    domain: (values) => {
-      if (!values.length) return [20, 80];
-      let lo = Math.max(0, Math.floor((Math.min(...values) - 5) / 10) * 10);
-      let hi = Math.ceil((Math.max(...values) + 5) / 10) * 10;
-      if (hi - lo < 20) hi = lo + 20;
-      return [lo, hi];
-    },
-  },
-  {
-    id: 'mem',
-    title: 'Mémoire vive',
-    icon: 'memory',
-    index: 3,
-    scale: 1 / 1024, // les points sont en Mo, le graphique en Go (graduations rondes)
-    format: (v, tick) => `${num(v, tick && Number.isInteger(v) ? 0 : 1)} Go`,
-    domain: (values, data) => [0, data.memTotal ? data.memTotal / 1024 : Math.max(1, ...values)],
-  },
-];
 
 // ---- Bureau : horloge et date ------------------------------------------------------------------------
 const pad = (n) => String(n).padStart(2, '0');
@@ -182,10 +138,10 @@ function appTile(app, maxMem) {
       <span class="app-tile-icon type-${app.type}">${icon(type.icon)}</span>
       <span class="dash-app-name"><b>${app.name}</b><span class="dash-app-sub"><span class="dot ${s.cls}"></span><span class="dash-app-state ${s.cls}">${s.label}</span> · ${where}</span></span>
     </span>
-    <span class="dash-app-meters">
+    ${app.type === 'nas' ? '' : html`<span class="dash-app-meters">
       <span class="dash-meter"><span>Processeur</span><b>${cpu === null ? '—' : formatPercent(cpu)}</b><i style="--v: ${cpu === null ? 0 : Math.min(100, cpu)}%"></i></span>
       <span class="dash-meter mem"><span>Mémoire</span><b>${mem === null ? '—' : formatBytes(mem)}</b><i style="--v: ${mem === null ? 0 : Math.max(4, (mem / maxMem) * 100)}%"></i></span>
-    </span>
+    </span>`}
   </a>`;
 }
 
@@ -223,20 +179,9 @@ function machineHTML(sys) {
     </ul>`;
 }
 
-function savedRange() {
-  try {
-    const r = localStorage.getItem('astra.range');
-    return RANGES.some((x) => x.id === r) ? r : '1h';
-  } catch {
-    return '1h';
-  }
-}
-
 export function renderDashboard(view, page) {
   const root = document.createElement('div');
   view.replaceChildren(root);
-  let range = savedRange();
-  let data = null;
 
   setHTML(
     root,
@@ -251,88 +196,8 @@ export function renderDashboard(view, page) {
         <section class="widget dash-apps-widget" id="launcher"></section>
         <section class="widget dash-machine" id="machine"></section>
       </div>
-      <div class="section-title">
-        <h2>Historique</h2>
-        <div class="segmented" role="group" aria-label="Période affichée">
-          ${RANGES.map((r) => html`<button type="button" data-range="${r.id}" aria-pressed="${r.id === range}">${r.label}</button>`)}
-        </div>
-      </div>
-      <div class="grid charts" id="charts">
-        ${SERIES.map(
-          (s) => html`<div class="card chart-card" data-series="${s.id}">
-            <div class="chart-head">
-              <h3>${icon(s.icon)} ${s.title}</h3>
-              <span class="chart-summary"></span>
-            </div>
-            <div class="chart-body"></div>
-          </div>`,
-        )}
-      </div></div>`,
+      </div>`,
   );
-
-  const chartsBox = $('#charts', root);
-  const seriesPoints = (s) => data.points.map((p) => [p[0], p[s.index] === null ? null : p[s.index] * (s.scale || 1)]);
-
-  function drawCharts() {
-    if (!data || !page.active) return;
-    chartsBox.classList.remove('loading');
-    const end = data.now;
-    const start = end - data.span;
-    for (const s of SERIES) {
-      const card = chartsBox.querySelector(`[data-series="${s.id}"]`);
-      const points = seriesPoints(s);
-      const values = points.map((p) => p[1]).filter((v) => v !== null && v !== undefined);
-      const summary = card.querySelector('.chart-summary');
-      summary.textContent = values.length
-        ? `Actuel ${s.format(values.at(-1))} · moy. ${s.format(values.reduce((a, b) => a + b, 0) / values.length)} · max ${s.format(Math.max(...values))}`
-        : '';
-      renderLineChart(card.querySelector('.chart-body'), {
-        points,
-        start,
-        end,
-        step: data.step,
-        domain: s.domain(values, data),
-        format: s.format,
-        label: `${s.title} sur ${RANGES.find((r) => r.id === range).label}`,
-      });
-    }
-  }
-
-  let metricsTimer = null;
-  async function loadMetrics() {
-    clearTimeout(metricsTimer);
-    const asked = range;
-    try {
-      const result = await api.get(`/system/metrics?range=${asked}`);
-      if (!page.active || asked !== range) return;
-      data = result;
-      drawCharts();
-    } catch {
-      // nouvel essai au prochain rafraîchissement
-    }
-    if (page.active) metricsTimer = setTimeout(loadMetrics, RANGES.find((r) => r.id === range).refresh);
-  }
-
-  root.querySelector('.segmented').addEventListener('click', (e) => {
-    const button = e.target.closest('[data-range]');
-    if (!button || button.dataset.range === range) return;
-    range = button.dataset.range;
-    try {
-      localStorage.setItem('astra.range', range);
-    } catch {
-      // stockage indisponible : on garde le choix pour cette page seulement
-    }
-    root.querySelectorAll('[data-range]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.range === range)));
-    chartsBox.classList.add('loading'); // on garde l'ancien tracé, atténué, pendant le chargement
-    loadMetrics();
-  });
-
-  let resizeTimer = null;
-  const onResize = () => {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(drawCharts, 150);
-  };
-  window.addEventListener('resize', onResize);
 
   // Horloge : mise à jour à chaque seconde, calée sur le changement de seconde
   let clockTimer = null;
@@ -419,12 +284,9 @@ export function renderDashboard(view, page) {
     })
     .catch(() => {});
   loadSystem();
-  loadMetrics();
   const timer = setInterval(loadSystem, 4000);
   page.onCleanup(() => {
     clearInterval(timer);
     clearTimeout(clockTimer);
-    clearTimeout(metricsTimer);
-    window.removeEventListener('resize', onResize);
   });
 }

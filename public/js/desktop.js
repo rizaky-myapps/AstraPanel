@@ -413,6 +413,7 @@ function searchItems() {
   }
   const page = (title, href, ic, sub = '', tone = 'accent') => items.push({ group: 'Pages', icon: ic, tone, title, sub, href });
   page('Tableau de bord', '/home', 'grid', 'Bureau');
+  if (state.user?.perms?.systemStats !== false) page('Statistiques', '/stats', 'activity', 'Processeur, mémoire, trafic réseau', 'blue');
   page('Nouvelle application', '/new', 'plus', 'Site ou bot Discord', 'green');
   page('Mon compte', '/settings/compte', 'user', 'Pseudo, photo, mot de passe, apparence');
   if (isAdmin()) for (const [id, label] of Object.entries(SETTINGS_TABS)) page(label, `/settings/${id}`, id === 'ports' ? 'router' : 'sliders', 'Paramètres');
@@ -587,25 +588,31 @@ function appMenu(app) {
     toast(`${app.name} : ${label}`);
     await refreshApps();
   };
-  const game = app.type === 'minecraft';
+  const game = app.type === 'minecraft' || app.type === 'fivem';
   const domain = app.domains?.[0];
+  // FiveM : pas d'enregistrement SRV, le port s'ajoute s'il n'est pas le port habituel
+  const address = app.type === 'fivem' && domain && app.port !== 30120 ? `${domain}:${app.port}` : domain;
+  // droits du compte sur l'application (un NAS n'a ni console, ni démarrage)
+  const can = (perm) => app.access?.perms?.[perm] !== false;
+  const control = app.type !== 'nas' && can('control');
   return [
     { label: 'Ouvrir', icon: 'external', onClick: () => navigate(`/apps/${app.id}`) },
-    { label: 'Console', icon: 'terminal', onClick: () => navigate(`/apps/${app.id}/console`) },
-    { label: 'Statistiques', icon: 'activity', onClick: () => navigate(`/apps/${app.id}/stats`) },
-    { label: 'Fichiers', icon: 'folder', onClick: () => navigate(`/apps/${app.id}/files`) },
+    can('console') && { label: 'Console', icon: 'terminal', onClick: () => navigate(`/apps/${app.id}/console`) },
+    can('files') && { label: 'Fichiers', icon: 'folder', onClick: () => navigate(`/apps/${app.id}/files`) },
     { label: 'Paramètres', icon: 'sliders', onClick: () => navigate(`/apps/${app.id}/settings`) },
-    '-',
-    running
-      ? { label: 'Arrêter', icon: 'stop', disabled: Boolean(app.runtime.busy), onClick: act('stop', 'arrêt demandé') }
-      : { label: 'Démarrer', icon: 'play', disabled: Boolean(app.runtime.busy), onClick: act('start', 'démarrage') },
-    { label: 'Redémarrer', icon: 'restart', disabled: Boolean(app.runtime.busy), onClick: act('restart', 'redémarrage') },
+    can('stats') && { label: 'Statistiques', icon: 'activity', onClick: () => navigate(`/apps/${app.id}/stats`) },
+    control && '-',
+    control &&
+      (running
+        ? { label: 'Arrêter', icon: 'stop', disabled: Boolean(app.runtime.busy), onClick: act('stop', 'arrêt demandé') }
+        : { label: 'Démarrer', icon: 'play', disabled: Boolean(app.runtime.busy), onClick: act('start', 'démarrage') }),
+    control && { label: 'Redémarrer', icon: 'restart', disabled: Boolean(app.runtime.busy), onClick: act('restart', 'redémarrage') },
     '-',
     // serveur de jeux : son adresse de connexion (le domaine) ; site : son domaine, ouvert dans un nouvel onglet
     game && domain && {
       label: 'Copier l’IP',
       icon: 'copy',
-      onClick: () => copyText(domain, `Adresse du serveur copiée : ${domain}`),
+      onClick: () => copyText(address, `Adresse du serveur copiée : ${address}`),
     },
     ...(game ? [] : app.domains || []).slice(0, 2).map((d) => ({ label: `Ouvrir ${d}`, icon: 'globe', onClick: () => window.open(domainUrl(d), '_blank', 'noopener') })),
   ];

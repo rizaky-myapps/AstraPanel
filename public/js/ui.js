@@ -86,6 +86,7 @@ const ICONS = {
   cpu: '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>',
   thermo: '<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>',
   memory: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10v4M10 10v4M14 10v4M18 10v4"/>',
+  car: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
   disk: '<line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/>',
   clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
@@ -308,13 +309,18 @@ export const TYPE_INFO = {
   node: { label: 'Site Node.js', icon: 'globe' },
   static: { label: 'Site statique', icon: 'layers' },
   minecraft: { label: 'Serveur Minecraft', icon: 'cube' },
+  fivem: { label: 'Serveur FiveM', icon: 'car' },
+  nas: { label: 'NAS', icon: 'disk' },
 };
+// serveurs de jeux (port ouvert dans la box, domaine « DNS uniquement », 15 ports attitrés)
+export const isGame = (type) => type === 'minecraft' || type === 'fivem';
 
 // Catégories de la liste des applications, dans l'ordre d'affichage
 export const APP_GROUPS = [
   { id: 'bots', label: 'Bots', icon: 'bot', types: ['bot'] },
   { id: 'sites', label: 'Sites', icon: 'globe', types: ['node', 'static'] },
-  { id: 'servers', label: 'Serveurs', icon: 'cube', types: ['minecraft'] },
+  { id: 'servers', label: 'Serveurs', icon: 'cube', types: ['minecraft', 'fivem'] },
+  { id: 'nas', label: 'NAS', icon: 'disk', types: ['nas'] },
 ];
 const OTHER_GROUP = { id: 'other', label: 'Autres', icon: 'box', types: [] };
 export const appGroup = (app) => APP_GROUPS.find((g) => g.types.includes(app.type)) || OTHER_GROUP;
@@ -344,6 +350,8 @@ export function statusOf(app) {
   const { status, busy, paused } = app.runtime;
   if (busy) return { cls: 'st-busy', label: BUSY[busy] || 'Tâche en cours…' };
   if (paused) return { cls: 'st-paused', label: 'En pause · disque absent' };
+  // NAS : pas de processus, ses fichiers sont toujours là
+  if (app.type === 'nas') return { cls: 'st-running', label: 'Disponible' };
   return { cls: `st-${status}`, label: STATUS[status] || status };
 }
 

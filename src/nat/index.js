@@ -268,9 +268,28 @@ export class PortManager {
   // [{ key, label, kind: 'game' | 'custom', appId?, ruleId?, open, mappings: [{ proto, port, lanPort }] }]
   desired() {
     const s = this.settings;
-    const games = this.apps.apps
-      .filter((a) => a.type === 'minecraft' && a.port)
-      .map((a) => ({ key: `app:${a.id}`, label: a.name, kind: 'game', appId: a.id, open: !s.skip.includes(a.id), mappings: [{ proto: 'tcp', port: a.port, lanPort: a.port }] }));
+    const gameApps = this.apps.apps.filter((a) => (a.type === 'minecraft' || a.type === 'fivem') && a.port);
+    // FiveM : le jeu passe en TCP et en UDP
+    const games = gameApps.map((a) => ({
+      key: `app:${a.id}`,
+      label: a.name,
+      kind: 'game',
+      appId: a.id,
+      open: !s.skip.includes(a.id),
+      mappings: (a.type === 'fivem' ? ['tcp', 'udp'] : ['tcp']).map((proto) => ({ proto, port: a.port, lanPort: a.port })),
+    }));
+    // 15 ports attitrés de chaque serveur : fermés tant qu'ils ne sont pas cochés
+    const extras = gameApps.flatMap((a) =>
+      (a.extraPorts || []).map((x, i) => ({
+        key: `extra:${a.id}:${x.port}`,
+        label: `${a.name} · ${x.label || `port ${i + 1}`}`,
+        kind: 'extra',
+        appId: a.id,
+        port: x.port,
+        open: x.open === true,
+        mappings: (x.proto === 'both' ? ['tcp', 'udp'] : [x.proto || 'tcp']).map((proto) => ({ proto, port: x.port, lanPort: x.port })),
+      })),
+    );
     const custom = s.rules.map((r) => ({
       key: `rule:${r.id}`,
       label: r.name,
@@ -282,7 +301,7 @@ export class PortManager {
     // SFTP du panel avec un domaine : joignable depuis Internet, son port est ouvert (sauf s'il est fermé ici)
     const sftp = this.store.data.settings.sftp;
     const sftpEntry = sftp?.enabled && sftp.domain ? [{ key: 'sftp', label: 'SFTP du panel', kind: 'sftp', open: !s.skip.includes('sftp'), mappings: [{ proto: 'tcp', port: sftp.port, lanPort: sftp.port }] }] : [];
-    return [...games, ...sftpEntry, ...custom];
+    return [...games, ...extras, ...sftpEntry, ...custom];
   }
 
   // Accès à la box selon la méthode : liste des redirections, ajout, modification, suppression
@@ -408,7 +427,7 @@ export class PortManager {
           const m = { ...m0, description: comment(e.label) };
           if (!this.inRange(m.port)) {
             status = 'error';
-            const fix = { game: 'Donnez-lui un port de cette plage', sftp: 'Changez le port du SFTP (Paramètres → Général)' }[e.kind] || 'Retirez-la et ajoutez-la avec un port de cette plage';
+            const fix = { game: 'Donnez-lui un port de cette plage', extra: 'Les ports attitrés du serveur sont pris dans la plage à sa création', sftp: 'Changez le port du SFTP (Paramètres → Général)' }[e.kind] || 'Retirez-la et ajoutez-la avec un port de cette plage';
             message = `${this.rangeError(m.port)}. ${fix}, ou demandez une IPv4 « full-stack » (gratuite) dans votre espace abonné Free.`;
             extra.outOfRange = true;
             continue;

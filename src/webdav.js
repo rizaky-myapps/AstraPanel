@@ -5,6 +5,7 @@ import { chmod, cp, lstat, mkdir, open, readdir, rename, rm, stat, statfs, unlin
 import { pipeline } from 'node:stream/promises';
 import { resolveInside } from './apps/files.js';
 import { HttpError, clientIp, readBody } from './http/util.js';
+import { accountPerms } from './perms.js';
 
 // Lecteur réseau (WebDAV, RFC 4918) : Windows (Ce PC → Connecter un lecteur réseau), macOS (Finder → Se connecter au
 // serveur) et Linux (davs://) montent le dossier d'une application comme un disque, sans rien installer.
@@ -165,6 +166,7 @@ export class WebDavService {
   async locate(user, appId, rel, opts = {}) {
     const app = this.apps.find(appId);
     if (!app || !this.apps.canAccess(user, app)) throw new HttpError(404, 'Application introuvable');
+    if (!this.apps.can(user, app, 'files') || !accountPerms(user).remoteFiles) throw new HttpError(403, 'Votre compte n’a pas accès aux fichiers de cette application à distance');
     if (!this.apps.storageReady(app)) throw new HttpError(503, `Le disque de « ${app.name} » n’est pas branché : l’application est en pause jusqu’à son retour`);
     const { root, target } = await resolveInside(this.apps.dir(app), rel, opts);
     return { app, root, target, rel };
@@ -260,7 +262,7 @@ export class WebDavService {
     if (!appId) {
       out.push(responseXml(`${DAV_PREFIX}/`, fakeDir(), 'AstraPanel'));
       if (depth) {
-        for (const app of this.apps.apps.filter((a) => this.apps.canAccess(user, a))) {
+        for (const app of this.apps.apps.filter((a) => this.apps.can(user, a, 'files') && accountPerms(user).remoteFiles)) {
           const st = this.apps.storageReady(app) ? await stat(this.apps.dir(app)).catch(() => null) : null;
           out.push(responseXml(href(app.id, '', true), st || fakeDir(app.createdAt), app.id));
         }

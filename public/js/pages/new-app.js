@@ -1,8 +1,9 @@
 import { api } from '../api.js';
-import { refreshApps } from '../state.js';
+import { isAdmin, refreshApps, state } from '../state.js';
 import { openOverlay, stepsAt } from '../overlay.js';
 import { $, html, icon, pageHero, routingWarnings, setHTML, tip, toast, toggle } from '../ui.js';
 import { fillVersions, limitPortField, mcFieldsHTML, readMcFields } from '../minecraft-ui.js';
+import { fivemFieldsHTML, fivemInfo, readFivemFields } from '../fivem-ui.js';
 import { domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
 import { navigate } from '../router.js';
 
@@ -10,8 +11,16 @@ const TYPES = [
   { id: 'bot', title: 'Bot Discord', desc: 'Un bot discord.js, ou tout programme Node.js sans site web.', icon: 'bot', placeholder: 'Mon super bot' },
   { id: 'node', title: 'Site Node.js', desc: 'Express, Fastify, Next.js… Le port est fourni via la variable PORT.', icon: 'globe', placeholder: 'Mon site' },
   { id: 'static', title: 'Site statique', desc: 'HTML / CSS / JS, ou le résultat d’un build (Vite, React…).', icon: 'layers', placeholder: 'Mon site' },
-  { id: 'minecraft', title: 'Serveur Minecraft', desc: 'Serveur Java Edition (Paper ou Vanilla) : le panel télécharge Java et le serveur, puis le démarre.', icon: 'cube', placeholder: 'Mon serveur' },
+  { id: 'game', title: 'Serveur de jeu', desc: 'Minecraft (Paper, Forge, Vanilla) ou FiveM : le panel télécharge le serveur, puis le démarre. Choisissez le jeu à l’étape 2.', icon: 'cube', placeholder: 'Mon serveur' },
+  { id: 'nas', title: 'NAS', desc: 'Un dossier de stockage, sans programme : fichiers, SFTP et lecteur réseau. Réservé aux administrateurs.', icon: 'disk', placeholder: 'Mon NAS' },
 ];
+const GAMES = [
+  { id: 'minecraft', title: 'Minecraft', desc: 'Java Edition · Paper, Forge, Vanilla', icon: 'cube' },
+  { id: 'fivem', title: 'FiveM', desc: 'GTA V · txAdmin ou server.cfg', icon: 'car' },
+];
+// types que ce compte peut créer (Paramètres → Utilisateurs) ; NAS : administrateurs seulement
+const allowedTypes = () => state.user?.perms?.createTypes || ['bot', 'node', 'static', 'minecraft', 'fivem'];
+const canCreate = (id) => (id === 'nas' ? isAdmin() : id === 'game' ? GAMES.some((g) => allowedTypes().includes(g.id)) : allowedTypes().includes(id));
 
 const defaultStart = (type) => (type === 'static' ? '' : 'npm start');
 
@@ -21,9 +30,12 @@ export function renderNewApp(view) {
   // Les écouteurs sont posés sur `root`, qui disparaît quand on change de page.
   const root = document.createElement('div');
   view.replaceChildren(root);
+  const types = TYPES.filter((t) => canCreate(t.id));
   const f = {
     name: '',
-    type: 'bot',
+    type: types[0]?.id || 'bot',
+    game: GAMES.find((g) => allowedTypes().includes(g.id))?.id || 'minecraft',
+    fivem: { mode: 'txadmin', build: 'recommended', licenseKey: '', hostname: '', maxClients: 48 },
     startCommand: defaultStart('bot'),
     startTouched: false,
     installCommand: 'npm install',
@@ -39,12 +51,35 @@ export function renderNewApp(view) {
     eula: false,
   };
   let machine = null; // mémoire et cœurs de la machine, connus après le premier chargement des versions
+  let fivem = null; // FiveM disponible sur cette machine (processeur x86-64) ?
+  fivemInfo()
+    .then((i) => {
+      fivem = i;
+      if (f.type === 'game') {
+        keep();
+        render();
+        loadVersions();
+      }
+    })
+    .catch(() => {});
 
   function render() {
+    if (!types.length) {
+      setHTML(
+        root,
+        html`<a class="back" href="/home">${icon('back')} Tableau de bord</a>
+          <div class="card empty"><h2>${icon('lock')} Création impossible</h2><p>Votre compte n'a pas le droit de créer des applications. Demandez-le à un administrateur.</p></div>`,
+      );
+      return;
+    }
     const type = TYPES.find((t) => t.id === f.type);
     const isStatic = f.type === 'static';
-    const isMc = f.type === 'minecraft';
-    const hasPort = f.type !== 'bot' && !isMc;
+    const isGame = f.type === 'game';
+    const isMc = isGame && f.game === 'minecraft';
+    const isFx = isGame && f.game === 'fivem';
+    const isNas = f.type === 'nas';
+    const hasPort = (f.type === 'node' || isStatic);
+    const gameDisabled = (g) => !allowedTypes().includes(g.id) || (g.id === 'fivem' && fivem && !fivem.supported);
     setHTML(
       root,
       html`<a class="back" href="/home">${icon('back')} Tableau de bord</a>
@@ -71,7 +106,7 @@ export function renderNewApp(view) {
                     <span class="type-select-caret">${icon('chevronDown')}</span>
                   </button>
                   <ul class="type-picker-list" role="listbox" aria-labelledby="na-type-label" hidden>
-                    ${TYPES.map(
+                    ${types.map(
                       (t) => html`<li role="option" data-type="${t.id}" aria-selected="${t.id === f.type}" tabindex="-1">
                         <span class="app-icon ${t.id}">${icon(t.icon)}</span>
                         <span class="type-picker-name">${t.title}</span>
@@ -85,8 +120,38 @@ export function renderNewApp(view) {
           </div>
 
           <div class="card">
-            <div class="card-header"><h2><span class="step-num">2</span> Configuration</h2></div>
+            <div class="card-header"><h2><span class="step-num">2</span> Configuration ${isNas ? tip('Un NAS est un dossier, sans programme à lancer : ses fichiers se gèrent dans l’onglet Fichiers, par SFTP ou en lecteur réseau. Son disque se choisit dans Paramètres → Général → Emplacement des applications.') : ''}</h2></div>
             <div class="card-body form-grid">
+              ${isGame
+                ? html`<div class="field full">
+                    <label>Jeu ${tip('Le serveur et ses options dépendent du jeu. Chaque serveur reçoit aussi 15 ports attitrés (onglet Ports), à ouvrir dans la box au besoin.')}</label>
+                    <div class="choices game-choices">
+                      ${GAMES.map(
+                        (g) => html`<button type="button" class="choice ${g.id === f.game ? 'selected' : ''}" data-game="${g.id}" ${gameDisabled(g) ? 'disabled' : ''} title="${g.id === 'fivem' && fivem && !fivem.supported ? 'FiveM ne fonctionne que sur un processeur x86-64 (PC), pas sur ARM (Raspberry Pi)' : !allowedTypes().includes(g.id) ? 'Votre compte ne peut pas créer ce type de serveur' : ''}">
+                          <div class="t"><span class="app-icon ${g.id}">${icon(g.icon)}</span> ${g.title}</div>
+                          <div class="d">${g.desc}</div>
+                        </button>`,
+                      )}
+                    </div>
+                  </div>`
+                : ''}
+              ${isFx
+                ? html`${fivemFieldsHTML(f.fivem)}
+                    <div class="field">
+                      <label for="mc-port">Port ${tip('Port du jeu (TCP et UDP ; 30120 : port habituel de FiveM). Pour jouer depuis Internet, il doit être ouvert dans votre box : Paramètres → Gestion de PORT peut s’en charger.')}</label>
+                      <input id="mc-port" type="number" name="port" value="${f.port}" placeholder="Automatique (30120)" min="1024" max="65535" />
+                    </div>
+                    <div class="field full">
+                      <label>Nom de domaine <span class="faint">(optionnel)</span> ${tip('Adresse que les joueurs tapent dans FiveM (F8 → connect), par exemple rp.mondomaine.fr : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box.')}</label>
+                      ${domainPickerHTML(f.domains, { placeholder: 'rp', max: 1 })}
+                    </div>
+                    <div class="full new-app-toggles">
+                      <label class="check">${toggle('autoRestart', f.autoRestart)}<span>Redémarrage automatique ${tip('Relance le serveur s’il plante.')}</span></label>
+                      <label class="check">${toggle('startOnBoot', f.startOnBoot)}<span>Démarrer avec la machine ${tip('Lance le serveur à chaque démarrage de la machine.')}</span></label>
+                    </div>
+                    <div class="full error-text"></div>`
+                : ''}
+              ${isNas ? html`<div class="full error-text"></div>` : ''}
               ${isMc
                 ? html`${mcFieldsHTML(f.mc, machine)}
                     <div class="field">
@@ -104,13 +169,13 @@ export function renderNewApp(view) {
                     </div>
                     <div class="full error-text"></div>`
                 : ''}
-              ${isStatic || isMc
+              ${isStatic || isGame || isNas
                 ? ''
                 : html`<div class="field full">
                     <label>Commande de démarrage ${tip(html`Par exemple <code>node index.js</code>, plus léger que <code>npm start</code> (un seul processus au lieu de deux).`)}</label>
                     <input type="text" name="startCommand" class="mono" value="${f.startCommand}" spellcheck="false" />
                   </div>`}
-              ${isMc
+              ${isGame || isNas
                 ? ''
                 : html`<div class="field">
                       <label>Installation des dépendances ${tip('Lancée s’il y a un package.json. Laissez vide pour la désactiver.')}</label>
@@ -140,7 +205,7 @@ export function renderNewApp(view) {
                       ${domainPickerHTML(f.domains, { placeholder: 'www' })}
                     </div>`
                 : ''}
-              ${isMc
+              ${isGame || isNas
                 ? ''
                 : html`<div class="full new-app-toggles">
                       <label class="check">${toggle('autoRestart', f.autoRestart)}<span>Redémarrage automatique ${tip('Relance l’application si elle plante.')}</span></label>
@@ -150,31 +215,34 @@ export function renderNewApp(view) {
             </div>
             <div class="card-foot">
               <a class="btn btn-ghost" href="/home">Annuler</a>
-              <button class="btn btn-primary" type="submit">${icon('check')} ${isMc ? 'Créer le serveur' : 'Créer l’application'}</button>
+              <button class="btn btn-primary" type="submit">${icon('check')} ${isGame ? 'Créer le serveur' : isNas ? 'Créer le NAS' : 'Créer l’application'}</button>
             </div>
           </div>
         </form>`,
     );
     // serveur de jeux : seulement les ports joignables depuis Internet (IPv4 partagée)
-    if (isMc) limitPortField(root);
+    if (isGame) limitPortField(root);
     mountDomainPicker(root.querySelector('.domain-picker'));
   }
 
   // serveur Minecraft : versions disponibles (et mémoire / cœurs de la machine pour les limites)
   const loadVersions = async () => {
-    if (f.type !== 'minecraft') return;
+    if (f.type !== 'game' || f.game !== 'minecraft') return;
     const info = await fillVersions(root, f.mc.flavor);
     if (info && !machine) {
       machine = { memory: info.memory, cores: info.cores };
-      keepMc();
+      keep();
       render();
       loadVersions();
     }
   };
-  // garde les valeurs des champs Minecraft avant de redessiner la page
-  const keepMc = () => {
+  // garde les valeurs des champs du jeu (Minecraft, FiveM) avant de redessiner la page
+  const keep = () => {
     const form = $('#new-app', root);
     if (form?.querySelector('[name=mcFlavor]')) f.mc = readMcFields(form);
+    if (form?.querySelector('[name=fxMode]')) f.fivem = readFivemFields(form, f.fivem);
+    const domains = form?.querySelector('[name=domains]');
+    if (domains) f.domains = domains.value;
   };
 
   render();
@@ -184,15 +252,20 @@ export function renderNewApp(view) {
 
   root.addEventListener('change', (e) => {
     if (e.target.name === 'mcFlavor') {
-      keepMc();
+      keep();
       fillVersions(root, e.target.value);
+    }
+    // FiveM : sans txAdmin, le nom du serveur se règle ici
+    if (e.target.name === 'fxMode') {
+      keep();
+      render();
     }
   });
 
   // ---- Menu « Type d'application » : liste sur mesure (icônes, coche, clavier) ----
   const setType = (id) => {
     if (id !== f.type) {
-      keepMc();
+      keep();
       f.type = id;
       if (!f.startTouched) f.startCommand = defaultStart(f.type);
       render();
@@ -215,6 +288,15 @@ export function renderNewApp(view) {
     $('#na-type', root).setAttribute('aria-expanded', 'false');
   }
   root.addEventListener('click', (e) => {
+    const game = e.target.closest('[data-game]');
+    if (game && !game.disabled && game.dataset.game !== f.game) {
+      keep();
+      f.game = game.dataset.game;
+      f.port = '';
+      render();
+      loadVersions();
+      return;
+    }
     if (e.target.closest('#na-type')) {
       if (typeList().hidden) openTypes();
       else closeTypes();
@@ -258,7 +340,7 @@ export function renderNewApp(view) {
 
   root.addEventListener('input', (e) => {
     const { name } = e.target;
-    if (!name || name === 'type' || !(name in f) || name === 'mc') return;
+    if (!name || name === 'type' || !(name in f) || name === 'mc' || name === 'fivem' || name === 'game') return;
     f[name] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
     if (name === 'startCommand') f.startTouched = true;
   });
@@ -275,7 +357,16 @@ export function renderNewApp(view) {
       return;
     }
 
-    const isMc = f.type === 'minecraft';
+    const isMc = f.type === 'game' && f.game === 'minecraft';
+    const isFx = f.type === 'game' && f.game === 'fivem';
+    const isGame = f.type === 'game';
+    if (isFx) {
+      f.fivem = readFivemFields(form, f.fivem);
+      if (f.fivem.mode === 'direct' && !f.fivem.licenseKey) {
+        error.textContent = 'Sans txAdmin, la clé de licence est obligatoire (portal.cfx.re)';
+        return;
+      }
+    }
     if (isMc) {
       f.mc = readMcFields(form);
       if (!f.eula) {
@@ -289,17 +380,24 @@ export function renderNewApp(view) {
     }
     const body = {
       name: f.name,
-      type: f.type,
+      type: isGame ? f.game : f.type,
       source: 'empty',
       installCommand: f.installCommand,
       buildCommand: f.buildCommand,
       autoRestart: f.autoRestart,
       startOnBoot: f.startOnBoot,
     };
-    if (isMc) {
+    if (isGame || f.type === 'nas') {
       delete body.installCommand;
       delete body.buildCommand;
+    }
+    if (f.type === 'nas') {
+      delete body.autoRestart;
+      delete body.startOnBoot;
+    } else if (isMc) {
       Object.assign(body, { mc: { ...f.mc, eula: true }, port: f.port || null, domains: f.domains, start: true });
+    } else if (isFx) {
+      Object.assign(body, { fivem: f.fivem, port: f.port || null, domains: f.domains, start: true });
     } else {
       if (f.type !== 'static') body.startCommand = f.startCommand;
       if (f.type === 'static') Object.assign(body, { staticDir: f.staticDir, spa: f.spa });
@@ -310,7 +408,7 @@ export function renderNewApp(view) {
     // écran flouté pendant la création ; il disparaît une fois l'application ouverte
     const labels = ['Création de l’application', 'Ouverture de l’application'];
     const screen = openOverlay('Création de l’application');
-    const typeLabel = TYPES.find((t) => t.id === f.type)?.title || '';
+    const typeLabel = isGame ? `Serveur ${GAMES.find((g) => g.id === f.game)?.title || ''}` : TYPES.find((t) => t.id === f.type)?.title || '';
     const show = (index, percent, detail) =>
       screen.render({ title: 'Création de l’application', subtitle: html`<b>${f.name.trim()}</b> · ${typeLabel}`, percent, detail, steps: stepsAt(labels, index) });
     show(0, 25, 'Création du dossier et de la configuration…');
@@ -322,7 +420,7 @@ export function renderNewApp(view) {
       // l'écran reste visible un court instant (pas de clignotement), puis l'application s'ouvre et l'écran disparaît
       await new Promise((r) => setTimeout(r, Math.max(0, 700 - (Date.now() - screen.startedAt))));
       // dossier vide : on y dépose le code ; serveur Minecraft : son installation se suit dans la console
-      navigate(`/apps/${app.id}/${isMc ? 'console' : 'files'}`);
+      navigate(`/apps/${app.id}/${isGame ? 'console' : 'files'}`);
       toast(`« ${app.name} » a été créée`);
       setTimeout(() => screen.close(), 250);
     } catch (err) {

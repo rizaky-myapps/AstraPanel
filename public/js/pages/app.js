@@ -5,6 +5,7 @@ import { filesTab } from './files.js';
 import { renderLineChart } from '../chart.js';
 import { newState, renderAnsi } from '../ansi.js';
 import { FLAVOR_LABELS, fillVersions, limitPortField, mcFieldsHTML, mcInfo, readMcFields } from '../minecraft-ui.js';
+import { FIVEM_MODE_LABELS, fivemFieldsHTML, readFivemFields } from '../fivem-ui.js';
 import { domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
 import {
   $,
@@ -22,6 +23,7 @@ import {
   formatLogTime,
   html,
   icon,
+  isGame,
   localUrl,
   modal,
   routingWarnings,
@@ -35,15 +37,20 @@ import {
 } from '../ui.js';
 import { navigate, refreshRoute } from '../router.js';
 
+// perm : droit nécessaire (onglet masqué sans lui) ; games : serveurs de jeux seulement. Un NAS n'a ni console, ni
+// variables, ni déploiement (ses droits les excluent) : Fichiers, Paramètres, Utilisateurs, Statistiques.
 const TABS = [
-  { id: 'console', label: 'Console', icon: 'terminal' },
-  { id: 'stats', label: 'Statistiques', icon: 'activity' },
-  { id: 'files', label: 'Fichiers', icon: 'folder' },
-  { id: 'env', label: 'Variables', icon: 'key' },
-  { id: 'deploy', label: 'Déploiement', icon: 'upload' },
+  { id: 'console', label: 'Console', icon: 'terminal', perm: 'console' },
+  { id: 'files', label: 'Fichiers', icon: 'folder', perm: 'files' },
+  { id: 'env', label: 'Variables', icon: 'key', perm: 'env' },
+  { id: 'deploy', label: 'Déploiement', icon: 'upload', perm: 'deploy' },
   { id: 'settings', label: 'Paramètres', icon: 'sliders' },
+  { id: 'ports', label: 'Ports', icon: 'router', games: true },
   { id: 'users', label: 'Utilisateurs', icon: 'users' },
+  { id: 'stats', label: 'Statistiques', icon: 'activity', perm: 'stats' },
 ];
+const can = (app, perm) => app.access?.perms?.[perm] !== false;
+const tabsFor = (app) => TABS.filter((t) => (!t.perm || can(app, t.perm)) && (!t.games || isGame(app.type)));
 
 // Dernier onglet ouvert : on le garde en passant d'une application à l'autre (barre latérale, journal…).
 const TAB_KEY = 'astra.app-tab';
@@ -56,18 +63,6 @@ try {
 const isTab = (tab) => TABS.some((t) => t.id === tab);
 
 export function renderApp(view, page, id, tab) {
-  // lien sans onglet (/apps/<id>) : on ouvre l'onglet utilisé en dernier, et l'adresse l'indique
-  if (!tab) {
-    tab = isTab(lastTab) ? lastTab : 'console';
-    history.replaceState(null, '', `/apps/${id}/${tab}`);
-  }
-  if (!isTab(tab)) tab = 'console';
-  lastTab = tab;
-  try {
-    localStorage.setItem(TAB_KEY, tab);
-  } catch {
-    // stockage indisponible
-  }
   const app = findApp(id);
   if (!app) {
     setHTML(
@@ -75,6 +70,20 @@ export function renderApp(view, page, id, tab) {
       html`<div class="card empty"><h2>Application introuvable</h2><p>Elle a peut-être été supprimée.</p><a class="btn" href="/home">Retour au tableau de bord</a></div>`,
     );
     return;
+  }
+  // onglets de cette application (type, droits du compte)
+  const tabs = tabsFor(app);
+  const has = (t) => tabs.some((x) => x.id === t);
+  // lien sans onglet (/apps/<id>) : on ouvre l'onglet utilisé en dernier, et l'adresse l'indique
+  if (!tab || !has(tab)) {
+    tab = !tab && isTab(lastTab) && has(lastTab) ? lastTab : tabs[0].id;
+    history.replaceState(null, '', `/apps/${id}/${tab}`);
+  }
+  lastTab = tab;
+  try {
+    localStorage.setItem(TAB_KEY, tab);
+  } catch {
+    // stockage indisponible
   }
 
   const root = document.createElement('div');
@@ -85,7 +94,7 @@ export function renderApp(view, page, id, tab) {
       <div id="app-header"></div>
       <div id="app-busy"></div>
       <nav class="tabs">
-        ${TABS.map((t) => html`<a href="/apps/${id}/${t.id}" class="${t.id === tab ? 'active' : ''}">${icon(t.icon)} ${t.label}</a>`)}
+        ${tabs.map((t) => html`<a href="/apps/${id}/${t.id}" class="${t.id === tab ? 'active' : ''}">${icon(t.icon)} ${t.label}</a>`)}
       </nav>
       <div id="tab"></div>`,
   );
@@ -124,7 +133,7 @@ export function renderApp(view, page, id, tab) {
     if (button) withBusy(button, () => api.post(`/apps/${id}/tasks/cancel`));
   });
 
-  const renderers = { console: consoleTab, stats: statsTab, files: filesTab, env: envTab, deploy: deployTab, settings: settingsTab, users: usersTab };
+  const renderers = { console: consoleTab, stats: app.type === 'nas' ? nasStatsTab : statsTab, files: filesTab, env: envTab, deploy: deployTab, settings: settingsTab, ports: portsTab, users: usersTab };
   renderers[tab]($('#tab', root), page, app);
 }
 
@@ -138,7 +147,8 @@ function renderHeader(el, app) {
   const busy = Boolean(rt.busy);
   // indicateurs façon barre d'état, comme sur le tableau de bord
   const pills = [html`<span class="desk-pill">${icon(type.icon)} ${type.label}</span>`];
-  if (app.type === 'minecraft' && app.mcInstalled) pills.push(html`<span class="desk-pill">${icon('box')} ${FLAVOR_LABELS[app.mcInstalled.flavor] || ''} ${app.mcInstalled.version}</span>`);
+  if (app.type === 'minecraft' && app.mcInstalled) pills.push(html`<span class="desk-pill">${icon('box')} ${app.mcInstalled.flavor === 'forge' ? `Forge ${app.mcInstalled.build} ·` : FLAVOR_LABELS[app.mcInstalled.flavor] || ''} ${app.mcInstalled.version}</span>`);
+  if (app.type === 'fivem' && app.fivemInstalled) pills.push(html`<span class="desk-pill">${icon('box')} FXServer ${app.fivemInstalled.build}${app.fivem?.mode === 'txadmin' ? ' · txAdmin' : ''}</span>`);
   if (app.port) pills.push(html`<span class="desk-pill">${icon('link')} port ${app.port}</span>`);
   if (running) {
     pills.push(html`<span class="desk-pill">${icon('clock')} depuis ${formatDuration(Date.now() - rt.startedAt)}</span>`);
@@ -150,7 +160,7 @@ function renderHeader(el, app) {
   }
   // serveur Minecraft : pas de page web, mais l'adresse à donner aux joueurs (port 25565 : rien à ajouter).
   // Panel ouvert par son nom de domaine (tunnel Cloudflare, qui ne transmet pas Minecraft) : adresse IP de la machine.
-  if (app.type === 'minecraft' && !machineIp) {
+  if (isGame(app.type) && !machineIp) {
     machineIp = api
       .get('/system')
       .then((sys) => {
@@ -162,11 +172,19 @@ function renderHeader(el, app) {
   const byIp = /^[\d.]+$|^\[/.test(location.hostname) || location.hostname === 'localhost';
   const host = byIp || typeof machineIp !== 'string' ? location.hostname : machineIp;
   // domaine (enregistrement SRV si le port n'est pas 25565) : les joueurs le tapent tel quel
+  // FiveM : pas d'enregistrement SRV, le port s'ajoute s'il n'est pas 30120
   const mcAddress =
-    app.type === 'minecraft' && app.port ? app.domains[0] || `${host}${app.port === 25565 ? '' : `:${app.port}`}` : '';
-  const url = app.type === 'minecraft' ? '' : localUrl(app);
-  // liens vers le site : pas pour un serveur Minecraft (son domaine se copie, il ne s'ouvre pas dans le navigateur)
-  const siteDomains = app.type === 'minecraft' ? [] : app.domains;
+    app.type === 'minecraft' && app.port
+      ? app.domains[0] || `${host}${app.port === 25565 ? '' : `:${app.port}`}`
+      : app.type === 'fivem' && app.port
+        ? `${app.domains[0] || host}${app.port === 30120 ? '' : `:${app.port}`}`
+        : '';
+  const url = isGame(app.type) || app.type === 'nas' ? '' : localUrl(app);
+  // liens vers le site : pas pour un serveur de jeu (son domaine se copie, il ne s'ouvre pas dans le navigateur)
+  const siteDomains = isGame(app.type) ? [] : app.domains;
+  // FiveM avec txAdmin : son interface web, sur le premier port attitré (réseau local)
+  const txAdmin = app.type === 'fivem' && app.fivem?.mode === 'txadmin' && app.extraPorts?.[0] ? `http://${typeof machineIp === 'string' && !byIp ? machineIp : location.hostname}:${app.extraPorts[0].port}` : '';
+  const control = can(app, 'control') && app.type !== 'nas';
 
   setHTML(
     el,
@@ -178,20 +196,20 @@ function renderHeader(el, app) {
       meta: pills,
       cls: 'app-hero',
       actions: html`${mcAddress
-          ? html`<div class="row app-links"><button class="btn btn-glass btn-sm" data-copy-address="${mcAddress}" title="Adresse à saisir dans Minecraft (Multijoueur → Ajouter un serveur)">${icon('copy')} ${mcAddress}</button></div>`
+          ? html`<div class="row app-links"><button class="btn btn-glass btn-sm" data-copy-address="${mcAddress}" title="${app.type === 'fivem' ? 'Adresse à saisir dans FiveM (F8 → connect)' : 'Adresse à saisir dans Minecraft (Multijoueur → Ajouter un serveur)'}">${icon('copy')} ${mcAddress}</button>${txAdmin ? html`<a class="btn btn-glass btn-sm" href="${txAdmin}" target="_blank" rel="noopener" title="Interface web txAdmin (sur le réseau local)">${icon('external')} txAdmin</a>` : ''}</div>`
           : ''}${siteDomains.length || url
           ? html`<div class="row app-links">
               ${siteDomains.map((d) => html`<a class="btn btn-glass btn-sm" href="${domainUrl(d)}" target="_blank" rel="noopener">${icon('globe')} ${d}</a>`)}
               ${url ? html`<a class="btn btn-glass btn-sm" href="${url}" target="_blank" rel="noopener">${icon('external')} Ouvrir</a>` : ''}
             </div>`
           : ''}
-        <div class="row app-controls">
+        ${control ? html`<div class="row app-controls">
           ${active
             ? html`<button class="btn btn-glass" data-action="stop" ${busy ? 'disabled' : ''}>${icon('stop')} Arrêter</button>`
             : html`<button class="btn btn-success" data-action="start" ${busy ? 'disabled' : ''}>${icon('play')} Démarrer</button>`}
           <button class="btn btn-glass" data-action="restart" ${busy ? 'disabled' : ''}>${icon('restart')} Redémarrer</button>
           ${active ? html`<button class="btn btn-glass btn-icon" data-action="kill" title="Forcer l'arrêt" aria-label="Forcer l'arrêt">${icon('zap')}</button>` : ''}
-        </div>`,
+        </div>` : ''}`,
     }),
   );
 }
@@ -565,23 +583,27 @@ function hookHistory(app) {
 
 function deployTab(el, page, app) {
   const hookUrl = (token) => `${location.origin}/hooks/deploy/${app.id}/${token}`;
-  const mc = app.type === 'minecraft';
+  const mc = isGame(app.type);
+  const installed = app.type === 'fivem' ? app.fivemInstalled : app.mcInstalled;
   setHTML(
     el,
     html`<div class="stack">
       ${mc
         ? html`<div class="card">
-            <div class="card-header"><h2>${icon('upload')} Mettre à jour le serveur ${tip('Télécharge la dernière build de la version choisie (onglet Paramètres) et la version de Java qu’elle demande, puis redémarre le serveur s’il tournait. Vos mondes et vos plugins sont gardés.')}</h2></div>
+            <div class="card-header"><h2>${icon('upload')} Mettre à jour le serveur ${tip(app.type === 'fivem' ? 'Télécharge FXServer (version choisie dans l’onglet Paramètres), puis redémarre le serveur s’il tournait. Vos ressources, server.cfg et données txAdmin sont gardés.' : 'Télécharge la dernière build de la version choisie (onglet Paramètres) et la version de Java qu’elle demande, puis redémarre le serveur s’il tournait. Vos mondes, plugins et mods sont gardés.')}</h2></div>
             <div class="card-body">
               <table class="table kv-table compact">
                 <tbody>
-                  <tr><td class="muted">Serveur installé</td><td>${app.mcInstalled ? html`<b>${FLAVOR_LABELS[app.mcInstalled.flavor]} ${app.mcInstalled.version}</b>${app.mcInstalled.build ? html` <span class="muted">· build ${app.mcInstalled.build}</span>` : ''}` : html`<span class="muted">pas encore installé</span>`}</td></tr>
-                  <tr><td class="muted">Java</td><td>${app.mcInstalled ? `Java ${app.mcInstalled.java} (Eclipse Temurin)` : '—'}</td></tr>
-                  ${app.mcInstalled?.at ? html`<tr><td class="muted">Installé le</td><td>${formatDate(app.mcInstalled.at)}</td></tr>` : ''}
+                  ${app.type === 'fivem'
+                    ? html`<tr><td class="muted">Serveur installé</td><td>${installed ? html`<b>FXServer ${installed.build}</b>${installed.txadmin ? html` <span class="muted">· txAdmin ${installed.txadmin}</span>` : ''}` : html`<span class="muted">pas encore installé</span>`}</td></tr>
+                        <tr><td class="muted">Gestion</td><td>${FIVEM_MODE_LABELS[app.fivem?.mode] || '—'}</td></tr>`
+                    : html`<tr><td class="muted">Serveur installé</td><td>${installed ? html`<b>${installed.flavor === 'forge' ? `Forge ${installed.build} (Minecraft ${installed.version})` : `${FLAVOR_LABELS[installed.flavor]} ${installed.version}`}</b>${installed.build && installed.flavor !== 'forge' ? html` <span class="muted">· build ${installed.build}</span>` : ''}` : html`<span class="muted">pas encore installé</span>`}</td></tr>
+                        <tr><td class="muted">Java</td><td>${installed ? `Java ${installed.java} (Eclipse Temurin)` : '—'}</td></tr>`}
+                  ${installed?.at ? html`<tr><td class="muted">Installé le</td><td>${formatDate(installed.at)}</td></tr>` : ''}
                 </tbody>
               </table>
               <div class="row" style="margin-top: 14px">
-                <button class="btn btn-primary" data-task="deploy">${icon('upload')} ${app.mcInstalled ? 'Mettre à jour le serveur' : 'Installer le serveur'}</button>
+                <button class="btn btn-primary" data-task="deploy">${icon('upload')} ${installed ? 'Mettre à jour le serveur' : 'Installer le serveur'}</button>
               </div>
             </div>
           </div>`
@@ -721,7 +743,28 @@ function deployTab(el, page, app) {
 
 // ---- Paramètres de l'app -------------------------------------------------------
 function settingsTab(el, page, app) {
-  if (app.type === 'minecraft') return minecraftSettings(el, page, app);
+  const done = (r) => {
+    // sans le droit « Modifier les paramètres » : lecture seule
+    if (!can(app, 'settings')) readOnly(el);
+    return r;
+  };
+  if (app.type === 'minecraft') return minecraftSettings(el, page, app).then(done);
+  if (app.type === 'fivem') return done(fivemSettings(el, page, app));
+  if (app.type === 'nas') return done(nasSettings(el, page, app));
+  done(otherSettings(el, page, app));
+}
+
+// Formulaires des paramètres en lecture seule (le serveur refuserait de toute façon)
+function readOnly(el) {
+  el.querySelectorAll('#settings-form input, #settings-form select, #settings-form textarea, #settings-form button, #settings-form .domain-picker button').forEach((x) => {
+    x.disabled = true;
+  });
+  el.querySelector('#settings-form .card-foot')?.remove();
+  const head = el.querySelector('#settings-form .card-header');
+  if (head && !head.querySelector('.ro-badge')) head.insertAdjacentHTML('beforeend', String(html`<span class="spacer"></span><span class="badge plain ro-badge">${icon('lock')} Lecture seule</span>`));
+}
+
+function otherSettings(el, page, app) {
   const isStatic = app.type === 'static';
   const hasPort = app.type !== 'bot';
   setHTML(
@@ -908,6 +951,7 @@ async function minecraftSettings(el, page, app) {
       fillVersions(el, keep.flavor);
       drawGuide();
       wire();
+      if (!can(app, 'settings')) readOnly(el);
     })
     .catch(() => {});
   const wire = () => {
@@ -944,8 +988,212 @@ async function minecraftSettings(el, page, app) {
   wire();
 }
 
+// ---- Paramètres d'un serveur FiveM ----------------------------------------------------------
+function fivemSettings(el, page, app) {
+  setHTML(
+    el,
+    html`<div class="stack">
+      <form class="card" id="settings-form">
+        <div class="card-header"><h2>${icon('sliders')} Configuration ${tip(html`Le port et les réglages s'appliquent au prochain redémarrage. Changer de gestion ou de version télécharge FXServer à nouveau (vos ressources et données sont gardées).<br />Dossier sur la machine : <code>${app.dir}</code>`)}</h2></div>
+        <div class="card-body form-grid">
+          <div class="field full"><label>Nom</label><input type="text" name="name" value="${app.name}" maxlength="60" /></div>
+          ${fivemFieldsHTML(app.fivem)}
+          <div class="field">
+            <label for="mc-port">Port ${tip('Port du jeu (TCP et UDP). Pour jouer depuis Internet, il doit être ouvert dans votre box : Paramètres → Gestion de PORT peut s’en charger.')}</label>
+            <input id="mc-port" type="number" name="port" value="${app.port || ''}" min="1024" max="65535" />
+          </div>
+          <div class="field full">
+            <label>Nom de domaine ${tip('Adresse que les joueurs tapent dans FiveM (F8 → connect) : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box, tenu à jour si elle change.')}</label>
+            ${domainPickerHTML(app.domains, { placeholder: 'rp', max: 1 })}
+          </div>
+          <div class="full">
+            <label class="check">${toggle('autoRestart', app.autoRestart)}<span>Redémarrage automatique en cas de plantage ${tip('Relance le serveur s’il s’arrête de façon inattendue.')}</span></label>
+            <label class="check">${toggle('startOnBoot', app.startOnBoot !== false)}<span>Démarrer avec la machine ${tip('Lance le serveur à chaque démarrage de la machine.')}</span></label>
+          </div>
+          <div class="full error-text"></div>
+        </div>
+        <div class="card-foot">
+          <button class="btn" type="submit" data-restart="0">${icon('save')} Enregistrer</button>
+          <button class="btn btn-primary" type="submit" data-restart="1">${icon('restart')} Enregistrer et redémarrer</button>
+        </div>
+      </form>
+      ${dangerZone(app)}
+    </div>`,
+  );
+  limitPortField(el);
+  mountDomainPicker($('.domain-picker', el));
+  const form = $('#settings-form', el);
+  form.addEventListener('change', (e) => {
+    // sans txAdmin, le nom du serveur se règle ici : le formulaire se redessine (valeurs gardées)
+    if (e.target.name !== 'fxMode') return;
+    const keep = { ...app, name: form.name.value, port: form.port.value, domains: form.domains.value.split(',').filter(Boolean), fivem: readFivemFields(form, app.fivem) };
+    fivemSettings(el, page, keep);
+  });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const restart = e.submitter?.dataset.restart === '1';
+    const fivem = readFivemFields(form, app.fivem);
+    const error = $('.error-text', form);
+    error.textContent = '';
+    if (fivem.mode === 'direct' && !fivem.licenseKey) {
+      error.textContent = 'Sans txAdmin, la clé de licence est obligatoire (portal.cfx.re)';
+      return;
+    }
+    withBusy(e.submitter, async () => {
+      const result = await api.patch(`/apps/${app.id}`, {
+        name: form.name.value,
+        fivem,
+        port: form.port.value || null,
+        domains: form.domains.value,
+        autoRestart: form.autoRestart.checked,
+        startOnBoot: form.startOnBoot.checked,
+      });
+      if (restart) await api.post(`/apps/${app.id}/restart`).catch((err) => toast(err.message, 'err'));
+      if (routingWarnings(result)) toast(restart ? 'Paramètres enregistrés, serveur redémarré' : 'Paramètres enregistrés');
+      await refreshApps();
+    });
+  });
+  wireDelete(el, app);
+}
+
+// ---- Paramètres d'un NAS : son nom (le dossier se gère dans Fichiers, SFTP, lecteur réseau) -------------------
+function nasSettings(el, page, app) {
+  setHTML(
+    el,
+    html`<div class="stack">
+      <form class="card" id="settings-form">
+        <div class="card-header"><h2>${icon('sliders')} Configuration ${tip(html`Dossier sur la machine : <code>${app.dir}</code>`)}</h2></div>
+        <div class="card-body form-grid">
+          <div class="field full"><label>Nom</label><input type="text" name="name" value="${app.name}" maxlength="60" /></div>
+        </div>
+        <div class="card-foot"><button class="btn btn-primary" type="submit">${icon('save')} Enregistrer</button></div>
+      </form>
+      ${dangerZone(app)}
+    </div>`,
+  );
+  $('#settings-form', el).addEventListener('submit', (e) => {
+    e.preventDefault();
+    withBusy($('[type=submit]', e.target), async () => {
+      await api.patch(`/apps/${app.id}`, { name: e.target.name.value });
+      toast('Paramètres enregistrés');
+      await refreshApps();
+    });
+  });
+  wireDelete(el, app);
+}
+
+// ---- Ports attitrés d'un serveur de jeu -----------------------------------------------------
+// 15 ports réservés au serveur (plugins, voix, RCON, txAdmin…) : une description et un protocole pour chacun. Ils ne
+// sont ouverts dans la box que si un administrateur les coche dans Paramètres → Gestion de PORT.
+const PROTO_LABELS = { tcp: 'TCP', udp: 'UDP', both: 'TCP + UDP' };
+async function portsTab(el, page, app) {
+  const data = await api.get(`/apps/${app.id}/ports`);
+  if (!page.active) return;
+  const editable = can(app, 'settings');
+  const BOX = { ok: ['st-running', 'Ouvert'], closed: ['', 'Fermé'], manual: ['st-restarting', 'À ouvrir à la main'], off: ['', 'Fermé'], error: ['st-crashed', 'Erreur'], conflict: ['st-crashed', 'Conflit'] };
+  const boxBadge = (x) => {
+    const [cls, label] = x.open ? BOX[x.status] || ['st-restarting', 'À ouvrir'] : ['', 'Fermé'];
+    return html`<span class="badge ${cls}">${label}</span>`;
+  };
+  setHTML(
+    el,
+    html`<form class="card" id="ports-form">
+      <div class="card-header">
+        <h2>${icon('router')} Ports attitrés ${tip(html`Ces ${data.extraPorts.length} ports sont réservés à ce serveur : aucune autre application ne les prend. Donnez à chacun une description (plugin, chat vocal, RCON…) et son protocole. Ils restent fermés dans la box tant qu'un administrateur ne les coche pas dans <b>Paramètres → Gestion de PORT</b>. Le serveur reçoit leur liste dans la variable <code>ASTRA_EXTRA_PORTS</code>.`)}</h2>
+        <span class="spacer"></span>
+        ${isAdmin() ? html`<a class="btn btn-ghost btn-sm" href="/settings/ports">${icon('router')} Gestion de PORT</a>` : ''}
+        ${editable ? '' : html`<span class="badge plain">${icon('lock')} Lecture seule</span>`}
+      </div>
+      <div class="fm-scroll">
+        <table class="table compact ports-extra">
+          <thead><tr><th>Port</th><th>Protocole</th><th>Description</th><th>Box</th></tr></thead>
+          <tbody>
+            <tr class="port-main"><td><b>${data.port}</b></td><td>${app.type === 'fivem' ? 'TCP + UDP' : 'TCP'}</td><td class="muted">Port du jeu</td><td class="muted">${icon('router')}</td></tr>
+            ${data.extraPorts.map(
+              (x, i) => html`<tr data-port="${x.port}">
+                <td><b>${x.port}</b></td>
+                <td><select name="proto-${i}" ${editable ? '' : 'disabled'}>${Object.entries(PROTO_LABELS).map(([id, label]) => html`<option value="${id}" ${id === x.proto ? 'selected' : ''}>${label}</option>`)}</select></td>
+                <td><input type="text" name="label-${i}" value="${x.label}" maxlength="60" placeholder="Port ${i + 1}" ${editable ? '' : 'disabled'} /></td>
+                <td>${boxBadge(x)}</td>
+              </tr>`,
+            )}
+          </tbody>
+        </table>
+      </div>
+      ${editable ? html`<div class="card-foot"><button class="btn btn-primary" type="submit">${icon('save')} Enregistrer</button></div>` : ''}
+    </form>`,
+  );
+  $('#ports-form', el).addEventListener('submit', (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const list = data.extraPorts.map((x, i) => ({ port: x.port, label: form[`label-${i}`].value, proto: form[`proto-${i}`].value }));
+    withBusy($('[type=submit]', form), async () => {
+      await api.patch(`/apps/${app.id}/ports`, { ports: list });
+      toast('Ports enregistrés');
+      await refreshApps();
+    });
+  });
+  // la colonne « Box » se met à jour quand la synchronisation avec la box a lieu
+  const timer = setInterval(async () => {
+    const next = await api.get(`/apps/${app.id}/ports`).catch(() => null);
+    if (!next || !page.active) return;
+    for (const x of next.extraPorts) {
+      const cell = el.querySelector(`tr[data-port="${x.port}"] td:last-child`);
+      if (cell) setHTML(cell, boxBadge(x));
+    }
+  }, 10_000);
+  page.onCleanup(() => clearInterval(timer));
+}
+
+// ---- Statistiques d'un NAS : place occupée, historique, disque ------------------------------------
+async function nasStatsTab(el, page, app) {
+  const load = () => api.get(`/apps/${app.id}/storage-stats`);
+  let data = await load().catch((err) => ({ error: err.message }));
+  if (!page.active) return;
+  const draw = () => {
+    const tile = (ic, title, value, detail) => html`<div class="card stat"><div class="label">${icon(ic)} ${title}</div><div class="value">${value}</div><div class="detail">${detail}</div></div>`;
+    const disk = data.disk;
+    setHTML(
+      el,
+      html`<div class="stack">
+        ${data.error ? html`<div class="alert err">${icon('alert')}<div>${data.error}</div></div>` : ''}
+        <div class="grid stats app-stats">
+          ${tile('folder', 'Place occupée', data.size !== null && data.size !== undefined ? formatBytes(data.size) : '—', data.files !== null && data.files !== undefined ? `${data.files.toLocaleString('fr-FR')} fichier${data.files > 1 ? 's' : ''}` : 'calcul en cours…')}
+          ${tile('disk', 'Espace libre', disk ? formatBytes(disk.free) : '—', disk ? `sur ${formatBytes(disk.total)}` : '')}
+          ${tile('activity', 'Disque utilisé', disk ? formatPercent((1 - disk.free / disk.total) * 100) : '—', disk?.mount ? disk.mount : '')}
+          ${tile('clock', 'Mesuré', data.at ? formatDate(data.at) : '—', '')}
+        </div>
+        <div class="section-title"><h2>Place occupée ${tip('Taille du dossier du NAS, mesurée toutes les heures. Conservé 30 jours.')}</h2></div>
+        <div class="card chart-card"><div class="chart-head"><h3>${icon('folder')} Place occupée</h3><span class="chart-summary"></span></div><div class="chart-body" id="nas-chart"></div></div>
+      </div>`,
+    );
+    const points = data.history || [];
+    const end = Date.now();
+    const start = points.length ? Math.min(points[0][0], end - 3600_000) : end - 86_400_000;
+    const values = points.map((p) => p[1]);
+    renderLineChart($('#nas-chart', el), {
+      points,
+      start,
+      end,
+      step: 3600_000,
+      domain: [0, Math.max(1, ...values) * 1.15],
+      format: (v) => formatBytes(v),
+      label: `Place occupée par ${app.name}`,
+    });
+  };
+  draw();
+  const timer = setInterval(async () => {
+    const next = await load().catch(() => null);
+    if (next && page.active) {
+      data = next;
+      draw();
+    }
+  }, 60_000);
+  page.onCleanup(() => clearInterval(timer));
+}
+
 function dangerZone(app) {
-  return isAdmin()
+  return isAdmin() || (app.ownerId === state.user.id && state.user.perms?.deleteOwn)
     ? html`<div class="card">
         <div class="card-header danger-head"><h2>${icon('alert')} Zone dangereuse</h2></div>
         <div class="card-body row">
@@ -986,15 +1234,18 @@ function wireDelete(el, app) {
 async function usersTab(el, page, app) {
   let info = await api.get(`/apps/${app.id}/members`);
   if (!page.active) return;
+  let openPerms = null; // membre dont les droits sont dépliés
   const draw = () => {
-    const { owner, members, candidates, canManage } = info;
+    const { owner, members, candidates, canManage, permLabels } = info;
+    // NAS : seuls les droits qui ont un sens (fichiers, paramètres, statistiques)
+    const permKeys = Object.keys(permLabels || {}).filter((k) => app.type !== 'nas' || ['files', 'settings', 'stats'].includes(k));
     setHTML(
       el,
       html`<div class="card">
         <div class="card-header">
           <h2>${icon('users')} Utilisateurs de l'application ${tip(
-            html`Ces comptes voient l'application et peuvent tout faire dessus : la démarrer, utiliser la console, modifier ses fichiers et ses variables, la déployer.
-              Le créateur ne peut pas être retiré. Les administrateurs ont accès à toutes les applications et n'apparaissent pas dans cette liste.
+            html`Ces comptes voient l'application. Leurs droits (console, démarrage, fichiers, variables, déploiement, paramètres, statistiques) se règlent un par un avec « Droits » ; un nouveau membre les a tous.
+              Le créateur a tous les droits et ne peut pas être retiré. Les administrateurs ont accès à toutes les applications et n'apparaissent pas dans cette liste.
               ${canManage ? '' : html`<br /><br />Seuls le créateur de l'application et les administrateurs peuvent modifier cette liste.`}`,
           )}</h2>
           <span class="spacer"></span>
@@ -1013,8 +1264,18 @@ async function usersTab(el, page, app) {
             ${members.map(
               (m) => html`<li class="member">
                 ${avatar(m)}
-                <div class="member-name"><b>${m.username}</b>${m.id === state.user.id ? html` <span class="faint">(vous)</span>` : ''}</div>
-                ${canManage ? html`<button class="btn btn-ghost btn-sm" data-remove="${m.id}" data-name="${m.username}">${icon('x')} Retirer</button>` : ''}
+                <div class="member-name"><b>${m.username}</b>${m.id === state.user.id ? html` <span class="faint">(vous)</span>` : ''}
+                  <div class="member-perms">${permKeys.filter((k) => m.perms?.[k]).map((k) => html`<span class="perm-pill">${permLabels[k]}</span>`)}${permKeys.some((k) => m.perms?.[k]) ? '' : html`<span class="faint">Aucun droit</span>`}</div>
+                </div>
+                ${canManage
+                  ? html`<button class="btn btn-ghost btn-sm" data-perms="${m.id}" aria-expanded="${openPerms === m.id}">${icon('shield')} Droits</button>
+                      <button class="btn btn-ghost btn-sm" data-remove="${m.id}" data-name="${m.username}">${icon('x')} Retirer</button>`
+                  : ''}
+                ${canManage && openPerms === m.id
+                  ? html`<div class="member-perm-edit">
+                      ${permKeys.map((k) => html`<label class="check">${toggle(`perm-${k}`, Boolean(m.perms?.[k]), { sm: true, label: permLabels[k] })}<span>${permLabels[k]}</span></label>`)}
+                    </div>`
+                  : ''}
               </li>`,
             )}
           </ul>
@@ -1043,6 +1304,23 @@ async function usersTab(el, page, app) {
         if (!page.active) return;
         draw();
         toast('Accès donné');
+      });
+    });
+    el.querySelectorAll('[data-perms]').forEach((button) =>
+      button.addEventListener('click', () => {
+        openPerms = openPerms === button.dataset.perms ? null : button.dataset.perms;
+        draw();
+      }),
+    );
+    // un droit coché ou décoché : enregistré tout de suite
+    el.querySelector('.member-perm-edit')?.addEventListener('change', (e) => {
+      const key = e.target.name?.replace(/^perm-/, '');
+      if (!key || !openPerms) return;
+      withBusy(e.target, async () => {
+        info = await api.patch(`/apps/${app.id}/members/${encodeURIComponent(openPerms)}`, { perms: { [key]: e.target.checked } });
+        if (!page.active) return;
+        draw();
+        toast('Droits enregistrés');
       });
     });
     el.querySelectorAll('[data-remove]').forEach((button) =>

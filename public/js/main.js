@@ -4,6 +4,8 @@ import { makeSortable } from './sortable.js';
 import { renderLogin } from './pages/login.js';
 import { startUpdateWatch, stopUpdateWatch } from './update-overlay.js';
 import { renderDashboard } from './pages/dashboard.js';
+import { renderStats } from './pages/stats.js';
+import { initAppPeek } from './app-peek.js';
 import { renderNewApp } from './pages/new-app.js';
 import { renderApp } from './pages/app.js';
 import { renderSettings } from './pages/settings.js';
@@ -28,6 +30,7 @@ initAppearance();
 
 const ROUTES = [
   { re: /^\/(?:home)?$/, nav: 'dashboard', render: renderDashboard },
+  { re: /^\/stats$/, nav: 'stats', render: renderStats },
   { re: /^\/new$/, nav: 'new', render: renderNewApp },
   { re: /^\/apps\/([^/]+)(?:\/(\w+))?$/, nav: 'app', render: renderApp },
   { re: /^\/settings(?:\/([\w-]+)(?:\/([\w-]+))?)?$/, nav: 'settings', render: renderSettings },
@@ -51,6 +54,7 @@ async function checkUpdate() {
 }
 
 initTooltips();
+initAppPeek();
 
 document.addEventListener('change', (e) => {
   const input = e.target.closest?.('[data-file-picker]');
@@ -142,6 +146,7 @@ function renderShell() {
       <aside class="sidebar">
         <nav class="nav">
           <a href="/home" data-nav="dashboard">${icon('grid')} Tableau de bord</a>
+          ${state.user?.perms?.systemStats !== false ? html`<a href="/stats" data-nav="stats">${icon('activity')} Statistiques</a>` : ''}
           <a href="/settings" data-nav="settings">${icon('sliders')} Paramètres</a>
         </nav>
         <div class="side-title">
@@ -210,7 +215,7 @@ function renderSidebarApps() {
 
 async function startSession(user) {
   state.user = user;
-  applyAppearance(user.prefs);
+  applyAppearance(user.prefs, { animate: false });
   renderShell();
   await refreshApps();
   clearInterval(poller);

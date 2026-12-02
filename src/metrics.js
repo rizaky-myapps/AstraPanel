@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { currentCpu, memory, temperature } from './system.js';
+import { currentCpu, memory, networkBytes, temperature } from './system.js';
 
 // Paliers enregistrés : un point par « step », conservé pendant « span ».
 export const TIERS = {
@@ -64,8 +64,8 @@ const SAVE_EVERY = 10 * 60_000;
 const round = (v, d = 1) => (v === null || v === undefined ? null : Math.round(v * 10 ** d) / 10 ** d);
 
 /**
- * Historique CPU / température / RAM. Chaque palier agrège les mesures (moyenne) par intervalle.
- * Un point = [début de l'intervalle (ms), CPU %, température °C, RAM utilisée (Mo)].
+ * Historique CPU / température / RAM / réseau. Chaque palier agrège les mesures (moyenne) par intervalle.
+ * Un point = [début de l'intervalle (ms), CPU %, température °C, RAM utilisée (Mo), reçu (o/s), envoyé (o/s)].
  * Sauvegardé sur disque toutes les 10 minutes (pas le palier 1h, pour épargner le disque).
  */
 export class Metrics {
@@ -105,7 +105,7 @@ export class Metrics {
     }
   }
 
-  add({ cpu, temp, mem }, now = Date.now()) {
+  add({ cpu, temp, mem, rx = null, tx = null }, now = Date.now()) {
     for (const [id, { step }] of Object.entries(TIERS)) {
       const start = Math.floor(now / step) * step;
       let bucket = this.pending[id];
@@ -113,9 +113,9 @@ export class Metrics {
         this.series[id].push(this.close(bucket));
         bucket = null;
       }
-      if (!bucket) bucket = this.pending[id] = { t: start, n: 0, cpu: 0, cpuN: 0, temp: 0, tempN: 0, mem: 0, memN: 0 };
+      if (!bucket) bucket = this.pending[id] = { t: start, n: 0, cpu: 0, cpuN: 0, temp: 0, tempN: 0, mem: 0, memN: 0, rx: 0, rxN: 0, tx: 0, txN: 0 };
       bucket.n++;
-      for (const [key, value] of [['cpu', cpu], ['temp', temp], ['mem', mem]]) {
+      for (const [key, value] of [['cpu', cpu], ['temp', temp], ['mem', mem], ['rx', rx], ['tx', tx]]) {
         if (value === null || value === undefined) continue;
         bucket[key] += value;
         bucket[`${key}N`]++;
@@ -126,7 +126,7 @@ export class Metrics {
 
   close(b) {
     const avg = (sum, n) => (n ? sum / n : null);
-    return [b.t, round(avg(b.cpu, b.cpuN)), round(avg(b.temp, b.tempN)), round(avg(b.mem, b.memN), 0)];
+    return [b.t, round(avg(b.cpu, b.cpuN)), round(avg(b.temp, b.tempN)), round(avg(b.mem, b.memN), 0), round(avg(b.rx, b.rxN), 0), round(avg(b.tx, b.txN), 0)];
   }
 
   query(range) {
@@ -139,9 +139,21 @@ export class Metrics {
   }
 
   async sample() {
-    const [mem, temp] = await Promise.all([memory(), temperature()]);
+    const [mem, temp, net] = await Promise.all([memory(), temperature(), networkBytes()]);
     this.memTotal = Math.round(mem.total / 1024 / 1024);
-    this.add({ cpu: currentCpu(), temp, mem: mem.used / 1024 / 1024 });
+    // débit : différence avec la mesure précédente (compteurs remis à zéro : pas de valeur cette fois)
+    const now = Date.now();
+    let rx = null;
+    let tx = null;
+    if (net && this.lastNet && net.rx >= this.lastNet.rx && net.tx >= this.lastNet.tx) {
+      const dt = (now - this.lastNet.at) / 1000;
+      if (dt > 0) {
+        rx = (net.rx - this.lastNet.rx) / dt;
+        tx = (net.tx - this.lastNet.tx) / dt;
+      }
+    }
+    if (net) this.lastNet = { ...net, at: now };
+    this.add({ cpu: currentCpu(), temp, mem: mem.used / 1024 / 1024, rx, tx }, now);
   }
 
   start() {

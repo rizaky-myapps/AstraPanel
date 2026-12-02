@@ -1,4 +1,5 @@
-// Graphique en ligne (SVG) : une série temporelle, réticule + infobulle au survol et au clavier.
+// Graphique en ligne (SVG) : une série temporelle (ou deux : points2, par exemple reçu / envoyé), réticule + infobulle
+// au survol et au clavier.
 const SVG = 'http://www.w3.org/2000/svg';
 const HEIGHT = 190;
 const M = { top: 12, right: 14, bottom: 26, left: 46 };
@@ -50,7 +51,7 @@ export function formatWhen(t, step, span = 0) {
  * Dessine (ou redessine) le graphique dans `container`.
  * options : points [[t, valeur]], start, end, step (ms), domain [min, max], format(v), label
  */
-export function renderLineChart(container, { points, start, end, step, domain, format, label }) {
+export function renderLineChart(container, { points, points2 = null, names = null, start, end, step, domain, format, label }) {
   container.classList.add('chart');
   container.replaceChildren();
   const width = Math.max(260, container.clientWidth);
@@ -93,6 +94,22 @@ export function renderLineChart(container, { points, start, end, step, domain, f
   }
   segments.push(current);
   const clampY = (v) => y(Math.max(yMin, Math.min(yMax, v)));
+  // seconde série : une ligne de l'autre couleur, sous la première
+  const second = new Map();
+  if (points2) {
+    const valid2 = points2.filter((p) => p[1] !== null && p[1] !== undefined && p[0] >= start - step);
+    for (const p of valid2) second.set(p[0], p[1]);
+    let seg2 = [];
+    const flush = () => {
+      if (seg2.length > 1) el('path', { d: seg2.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)},${clampY(p[1]).toFixed(1)}`).join(''), class: 'line line-b' }, svg);
+      seg2 = [];
+    };
+    for (const p of valid2) {
+      if (seg2.length && p[0] - seg2.at(-1)[0] > step * 2.5) flush();
+      seg2.push(p);
+    }
+    flush();
+  }
   for (const seg of segments) {
     const line = seg.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)},${clampY(p[1]).toFixed(1)}`).join('');
     if (seg.length > 1) {
@@ -128,7 +145,7 @@ export function renderLineChart(container, { points, start, end, step, domain, f
     dot.setAttribute('cy', clampY(v));
     cross.setAttribute('visibility', 'visible');
     dot.setAttribute('visibility', 'visible');
-    tipValue.textContent = format(v);
+    tipValue.textContent = points2 && names ? `${names[0]} ${format(v)} · ${names[1]} ${second.has(t) ? format(second.get(t)) : '—'}` : format(v);
     tipTime.textContent = formatWhen(t, step, end - start);
     tip.hidden = false;
     const left = Math.min(Math.max(px - tip.offsetWidth / 2, 0), width - tip.offsetWidth);

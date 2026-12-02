@@ -13,6 +13,8 @@ import { Tunnel } from './tunnel.js';
 import { PortManager } from './nat/index.js';
 import { SftpService } from './sftp/index.js';
 import { WebDavService } from './webdav.js';
+import { NasStats } from './nas-stats.js';
+import { routePerm } from './perms.js';
 import { Updater } from './update.js';
 import { AuditLog } from './audit.js';
 import { Hardware } from './hardware.js';
@@ -71,9 +73,11 @@ export function createPanel(cfg = config) {
   ports.onRangeChange = () => sftp.fitPort().catch(() => {});
   // lecteur réseau (WebDAV) : le dossier d'une application comme un disque sous Windows, macOS ou Linux
   const webdav = new WebDavService({ store, auth, apps, audit });
+  // NAS : place occupée (mesurée toutes les heures)
+  const nasStats = new NasStats({ apps, file: path.join(cfg.dataDir, 'nas-stats.json') });
 
   const router = new Router();
-  const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp, webdav, diskJobs: disks };
+  const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp, webdav, nasStats, diskJobs: disks };
   authRoutes(router, deps);
   accountRoutes(router, deps);
   appRoutes(router, deps);
@@ -124,7 +128,12 @@ export function createPanel(cfg = config) {
         ctx.user = auth.userFromRequest(req);
         if (!ctx.user) throw new HttpError(401, 'Non connecté');
         if (route.admin && ctx.user.role !== 'admin') throw new HttpError(403, 'Action réservée aux administrateurs');
-        if (route.app) apps.getFor(ctx.user, params.id); // 404 si l'appli n'est pas accessible à ce compte
+        if (route.app) {
+          const app = apps.getFor(ctx.user, params.id); // 404 si l'appli n'est pas accessible à ce compte
+          // droit sur l'application demandé par la route (console, fichiers, démarrage…)
+          const perm = routePerm(req.method, route.pattern);
+          if (perm) apps.assertPerm(ctx.user, app, perm);
+        }
       }
       // journal d'activité : chaque action réussie d'un compte connecté
       const pre = ctx.user && MUTATING.has(req.method) ? audit.prepare(ctx, route, apps) : null;
@@ -138,6 +147,9 @@ export function createPanel(cfg = config) {
         else if (err.code === 'EACCES' || err.code === 'EPERM') err = new HttpError(403, 'Permission refusée');
         else console.error(err);
       }
+      // réponse envoyée avant d'avoir lu tout le corps (envoi trop gros refusé…) : la connexion ne sera pas réutilisée,
+      // sinon le client enverrait sa requête suivante sur une connexion que le serveur ferme
+      if (!req.complete && !res.headersSent) res.setHeader('Connection', 'close');
       if (!res.headersSent) sendJson(res, err.status || 500, { error: err.message || 'Erreur interne' });
       else res.end();
     }
@@ -149,7 +161,7 @@ export function createPanel(cfg = config) {
   server.requestTimeout = 60 * 60 * 1000; // gros téléversements sur une connexion lente
   server.headersTimeout = 60 * 1000;
 
-  return { server, store, auth, apps, metrics, appMetrics, tunnel, updater, audit, hardware, ports, sftp, webdav };
+  return { server, store, auth, apps, metrics, appMetrics, tunnel, updater, audit, hardware, ports, sftp, webdav, nasStats };
 }
 
 async function main() {
@@ -169,7 +181,7 @@ async function main() {
   }
 
   const panel = createPanel();
-  const { server, store, auth, apps, metrics, appMetrics, tunnel, updater, ports, sftp } = panel;
+  const { server, store, auth, apps, metrics, appMetrics, tunnel, updater, ports, sftp, nasStats } = panel;
 
   // Premier lancement depuis le démarrage de la machine ? (sans identifiant connu, on considère un simple redémarrage)
   const currentBoot = bootId();
@@ -194,6 +206,7 @@ async function main() {
     }
     metrics.start();
     appMetrics.start();
+    nasStats.start();
     updater.start();
     // disques des applications : pause si l'un d'eux est absent, reprise à son retour
     apps.startStorageWatch();
@@ -223,6 +236,7 @@ async function main() {
     server.close();
     metrics.stop();
     appMetrics.stop();
+    nasStats.stop();
     updater.stop();
     ports.shutdown();
     await Promise.all([apps.shutdown(), tunnel.shutdown(), sftp.stop()]);

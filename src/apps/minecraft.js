@@ -7,22 +7,28 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { HttpError } from '../http/util.js';
 
-// Serveurs Minecraft (Java Edition) : Paper (recommandé, plus rapide, plugins) ou Vanilla (serveur officiel de Mojang).
-// Le panel télécharge le serveur choisi et la version de Java qu'il demande (Eclipse Temurin, sans droits root), puis
-// le lance avec la mémoire et les cœurs alloués.
+// Serveurs Minecraft (Java Edition) : Paper (recommandé, plus rapide, plugins), Forge (moddé : mods Forge) ou Vanilla
+// (serveur officiel de Mojang). Le panel télécharge le serveur choisi et la version de Java qu'il demande (Eclipse
+// Temurin, sans droits root), puis le lance avec la mémoire et les cœurs alloués. Forge : l'installateur officiel est
+// lancé une fois (--installServer), puis le serveur démarre avec les fichiers qu'il a préparés.
 
 const execFileAsync = promisify(execFile);
 const api = () => ({
   paper: process.env.ASTRA_PAPER_API || 'https://fill.papermc.io/v3/projects/paper',
   mojang: process.env.ASTRA_MOJANG_MANIFEST || 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',
   adoptium: process.env.ASTRA_ADOPTIUM_API || 'https://api.adoptium.net/v3',
+  forgePromos: process.env.ASTRA_FORGE_PROMOS || 'https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json',
+  forgeMaven: process.env.ASTRA_FORGE_MAVEN || 'https://maven.minecraftforge.net',
 });
 const HEADERS = { 'User-Agent': 'AstraPanel (https://github.com/rizaky-myapps/AstraPanel)' };
 
 export const FLAVORS = {
   paper: { label: 'Paper', hint: 'recommandé : plus rapide, accepte les plugins' },
+  forge: { label: 'Forge', hint: 'moddé : accepte les mods Forge (dossier mods)' },
   vanilla: { label: 'Vanilla', hint: 'serveur officiel de Mojang' },
 };
+// Forge : versions de Minecraft dont l'installateur sait préparer un serveur (--installServer)
+const FORGE_MIN = '1.12';
 export const MC_PORT = 25565;
 export const JAR = 'server.jar';
 // Versions de Java proposées par Adoptium (LTS) : on prend la plus ancienne qui convient à la version de Minecraft
@@ -38,7 +44,7 @@ export const machineCores = () => os.availableParallelism?.() || os.cpus().lengt
 export function cleanMinecraft(input = {}, current = MC_DEFAULTS) {
   const mc = { ...MC_DEFAULTS, ...current };
   if ('flavor' in input) {
-    if (!FLAVORS[input.flavor]) throw new HttpError(400, 'Type de serveur Minecraft inconnu (paper ou vanilla)');
+    if (!FLAVORS[input.flavor]) throw new HttpError(400, 'Type de serveur Minecraft inconnu (paper, forge ou vanilla)');
     mc.flavor = input.flavor;
   }
   if ('version' in input) {
@@ -86,6 +92,8 @@ export async function listVersions(flavor) {
       versions = (data.versions || [])
         .map((v) => ({ id: v.version?.id, java: v.version?.java?.version?.minimum ?? null }))
         .filter((v) => v.id && stable(v.id));
+    } else if (flavor === 'forge') {
+      versions = forgeVersions((await getJson(api().forgePromos)).promos);
     } else {
       const data = await getJson(api().mojang);
       versions = (data.versions || []).filter((v) => v.type === 'release' && /^[0-9][0-9a-z.+-]{0,30}$/i.test(v.id)).map((v) => ({ id: v.id, java: null }));
@@ -97,6 +105,19 @@ export async function listVersions(flavor) {
   versions.sort((a, b) => compareMc(b.id, a.id));
   cache.set(flavor, { at: Date.now(), versions });
   return versions;
+}
+
+// Forge : une entrée par version de Minecraft, avec la version de Forge conseillée (sinon la plus récente)
+export function forgeVersions(promos = {}) {
+  const byMc = new Map();
+  for (const [key, forge] of Object.entries(promos)) {
+    const m = /^(.+)-(recommended|latest)$/.exec(key);
+    if (!m || !stable(m[1]) || compareMc(m[1], FORGE_MIN) < 0 || !/^[0-9][0-9.]*$/.test(String(forge))) continue;
+    const entry = byMc.get(m[1]) || {};
+    entry[m[2]] = String(forge);
+    byMc.set(m[1], entry);
+  }
+  return [...byMc].map(([id, e]) => ({ id, forge: e.recommended || e.latest, java: null }));
 }
 
 export function compareMc(a, b) {
@@ -129,6 +150,18 @@ export async function resolveServer(flavor, wanted = 'latest', signal) {
     const file = build.downloads?.['server:default'];
     if (!file?.url) throw new Error(`aucun fichier serveur pour Paper ${entry.id}`);
     return { version: entry.id, build: build.id, url: file.url, sha256: file.checksums?.sha256 || null, java: entry.java || javaFor(entry.id), label: `Paper ${entry.id} (build ${build.id})` };
+  }
+  if (flavor === 'forge') {
+    const versions = await listVersions('forge');
+    const entry = wanted === 'latest' ? versions[0] : versions.find((v) => v.id === wanted);
+    if (!entry) throw new Error(`Forge n’existe pas pour Minecraft ${wanted}`);
+    const full = `${entry.id}-${entry.forge}`;
+    const url = `${api().forgeMaven}/net/minecraftforge/forge/${full}/forge-${full}-installer.jar`;
+    // empreinte publiée à côté du fichier (absente : téléchargement sans vérification)
+    const sha1 = await fetch(`${url}.sha1`, { headers: HEADERS, signal: signal || AbortSignal.timeout(20_000) })
+      .then(async (r) => (r.ok ? (await r.text()).trim().slice(0, 40) : null))
+      .catch(() => null);
+    return { version: entry.id, build: entry.forge, url, sha1: /^[0-9a-f]{40}$/i.test(sha1 || '') ? sha1 : null, java: javaFor(entry.id), label: `Forge ${entry.forge} (Minecraft ${entry.id})`, installer: true };
   }
   const manifest = await getJson(api().mojang, signal);
   const id = wanted === 'latest' ? manifest.latest?.release : wanted;
@@ -236,8 +269,24 @@ export async function setServerPort(dir, port) {
   await writeFile(file, text);
 }
 
+// Forge installé : comment le lancer. Depuis Minecraft 1.17, un fichier d'arguments (unix_args.txt) ; avant, un jar.
+export function forgeLaunch(dir, mcVersion, forgeVersion) {
+  const full = `${mcVersion}-${forgeVersion}`;
+  const argsFile = `libraries/net/minecraftforge/forge/${full}/unix_args.txt`;
+  if (existsSync(path.join(dir, argsFile))) return { argsFile };
+  for (const jar of [`forge-${full}.jar`, `forge-${full}-universal.jar`, `forge-${full}-shim.jar`]) if (existsSync(path.join(dir, jar))) return { jar };
+  return null;
+}
+
+// Serveur prêt à démarrer ? (fichiers du serveur présents)
+export function serverReady(dir, installed) {
+  if (!installed) return false;
+  if (installed.flavor === 'forge') return Boolean(installed.launch && (installed.launch.argsFile ? existsSync(path.join(dir, installed.launch.argsFile)) : existsSync(path.join(dir, installed.launch.jar))));
+  return existsSync(path.join(dir, JAR));
+}
+
 // Commande de lancement : mémoire min / max, cœurs alloués (affinité processeur + vue de la JVM)
-export function launchCommand(java, mc, { taskset = '/usr/bin/taskset', flavor = mc.flavor } = {}) {
+export function launchCommand(java, mc, { taskset = '/usr/bin/taskset', flavor = mc.flavor, launch = null } = {}) {
   const cores = Math.min(mc.cores || 0, machineCores());
   const jvm = [`-Xms${mc.ramMin}M`, `-Xmx${mc.ramMax}M`];
   if (cores) jvm.push(`-XX:ActiveProcessorCount=${cores}`);
@@ -245,7 +294,8 @@ export function launchCommand(java, mc, { taskset = '/usr/bin/taskset', flavor =
   jvm.push('-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=200', '-XX:+DisableExplicitGC', '-XX:+AlwaysPreTouch');
   // console sans terminal : pas de saisie interactive (jline), mais les couleurs des journaux (affichées par le panel)
   jvm.push('-Dterminal.jline=false', '-Dterminal.ansi=true');
-  const args = [...jvm, '-jar', JAR, flavor === 'vanilla' ? 'nogui' : '--nogui'];
+  const server = flavor === 'forge' && launch ? (launch.argsFile ? [`@${launch.argsFile}`] : ['-jar', launch.jar]) : ['-jar', JAR];
+  const args = [...jvm, ...server, flavor === 'paper' ? '--nogui' : 'nogui'];
   if (cores && existsSync(taskset)) return { command: taskset, args: ['-c', `0-${cores - 1}`, java, ...args] };
   return { command: java, args };
 }

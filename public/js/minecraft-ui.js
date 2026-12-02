@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { html, icon, setHTML, tip } from './ui.js';
 
-export const FLAVOR_LABELS = { paper: 'Paper', vanilla: 'Vanilla' };
+export const FLAVOR_LABELS = { paper: 'Paper', forge: 'Forge (moddé)', vanilla: 'Vanilla' };
 const cache = new Map();
 
 // Versions disponibles et ressources de la machine (gardées le temps de la session)
@@ -26,7 +26,7 @@ const coresLabel = (n) => `${n} cœur${n > 1 ? 's' : ''}`;
 export function mcFieldsHTML(mc, machine = null) {
   const cores = machine?.cores || Math.max(mc.cores || 0, 1);
   return html`<div class="field">
-      <label for="mc-flavor">Serveur ${tip(html`<b>Paper</b> (recommandé) : plus rapide et compatible avec les plugins Bukkit / Spigot.<br /><b>Vanilla</b> : le serveur officiel de Mojang, sans modification.`)}</label>
+      <label for="mc-flavor">Serveur ${tip(html`<b>Paper</b> (recommandé) : plus rapide et compatible avec les plugins Bukkit / Spigot.<br /><b>Forge</b> : serveur moddé ; déposez les mods (.jar) dans le dossier <code>mods</code> (onglet Fichiers), les mêmes que ceux des joueurs.<br /><b>Vanilla</b> : le serveur officiel de Mojang, sans modification.`)}</label>
       <select id="mc-flavor" name="mcFlavor">
         ${Object.entries(FLAVOR_LABELS).map(([id, label]) => html`<option value="${id}" ${id === mc.flavor ? 'selected' : ''}>${label}</option>`)}
       </select>

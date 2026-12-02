@@ -6,7 +6,7 @@ const DEFAULT_SETTINGS = {
   autoUpdate: false,
   portRange: { start: 4000, end: 4999 },
   // emplacement des dossiers des nouvelles applications, par type (null : data/apps du panel)
-  appDirs: { bots: null, sites: null, servers: null },
+  appDirs: { bots: null, sites: null, servers: null, nas: null },
   // serveur SFTP du panel (une adresse par application) ; host : adresse affichée (vide : celle du navigateur)
   // domain : nom de domaine pour s'y connecter depuis Internet (« DNS uniquement » vers la box, port ouvert)
   sftp: { enabled: true, port: 2022, host: '', domain: '' },

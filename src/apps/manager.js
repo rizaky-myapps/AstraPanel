@@ -8,7 +8,9 @@ import { HttpError } from '../http/util.js';
 import { assertDomainsFree, normalizeDomains } from '../domains.js';
 import { LogBuffer, stripAnsi } from './logs.js';
 import { REFUSED_ALREADY_RUNNING, REFUSED_FROM_APP } from '../instance.js';
-import { FLAVORS, JAR, MC_DEFAULTS, MC_PORT, cleanMinecraft, download, ensureJava, javaBin, launchCommand, resolveServer, setServerPort, writeEula } from './minecraft.js';
+import { FLAVORS, MC_DEFAULTS, MC_PORT, cleanMinecraft, download, ensureJava, forgeLaunch, javaBin, launchCommand, resolveServer, serverReady, setServerPort, writeEula } from './minecraft.js';
+import { FIVEM_DEFAULTS, FIVEM_PORT, FX_DIR, TXADMIN_PORT, cleanFivem, fivemLaunch, fivemSupported, installFivem, writeServerCfg } from './fivem.js';
+import { APP_PERMS, accountPerms, fullAppPerms } from '../perms.js';
 import { baseEnv, killGroup, pipeOutput, runCommand, runShell } from './process.js';
 import { listMounts } from '../storage.js';
 import { ASTRA_DIR, dataMountRoots } from '../disks.js';
@@ -30,7 +32,14 @@ function isMountpoint(dir) {
 import { CLK_TCK, sampleProcessGroups } from './stats.js';
 import { addrInUsePort, listProcesses, portOwner } from '../ports.js';
 
-export const TYPES = ['bot', 'node', 'static', 'minecraft'];
+export const TYPES = ['bot', 'node', 'static', 'minecraft', 'fivem', 'nas'];
+// serveurs de jeux : port ouvert dans la box (pas de tunnel), domaine « DNS uniquement », 15 ports attitrés
+export const GAME_TYPES = ['minecraft', 'fivem'];
+export const isGame = (type) => GAME_TYPES.includes(type);
+// application sans processus : un NAS n'est qu'un dossier (fichiers, SFTP, lecteur réseau)
+export const hasProcess = (type) => type !== 'nas';
+export const EXTRA_PORTS = 15;
+const EXTRA_PROTOS = ['tcp', 'udp', 'both'];
 const SOURCES = ['empty', 'template', 'git', 'archive'];
 const TASKS = { deploy: 'Déploiement', install: 'Installation des dépendances', build: 'Build' };
 const STOP_TIMEOUT = 10000;
@@ -49,10 +58,10 @@ const TEMPLATES = {
   static: { dir: 'static-site', startCommand: '' },
 };
 
-const needsPort = (type) => type === 'node' || type === 'static' || type === 'minecraft';
+const needsPort = (type) => type === 'node' || type === 'static' || isGame(type);
 // domaines : les sites passent par le tunnel Cloudflare ; un serveur Minecraft a un domaine « DNS uniquement » vers
 // l'adresse IP publique de la box (voir tunnel.js) ; un bot n'en a pas
-const needsDomain = (type) => type === 'node' || type === 'static' || type === 'minecraft';
+const needsDomain = (type) => type === 'node' || type === 'static' || isGame(type);
 
 function str(value, max, field) {
   if (value === undefined || value === null) return '';
@@ -275,7 +284,7 @@ export class AppManager {
 
   // Emplacement choisi pour les nouvelles applications d'un type (Paramètres → Général), ou null : data/apps
   baseFor(type) {
-    const group = type === 'bot' ? 'bots' : type === 'minecraft' ? 'servers' : 'sites';
+    const group = type === 'bot' ? 'bots' : isGame(type) ? 'servers' : type === 'nas' ? 'nas' : 'sites';
     return this.store.data.settings.appDirs?.[group] || null;
   }
 
@@ -358,11 +367,14 @@ export class AppManager {
     return log;
   }
 
-  serialize(app) {
+  serialize(app, user = null) {
     const rt = this.rt(app.id);
+    const { memberPerms, ...rest } = app;
     return {
-      ...app,
+      ...rest,
       dir: this.dir(app),
+      // droits du compte qui demande (l'interface masque ce qu'il ne peut pas faire)
+      ...(user ? { access: { perms: this.permsFor(user, app), manage: this.canManageMembers(user, app) } } : {}),
       runtime: {
         status: rt.status,
         pid: rt.pid,
@@ -390,6 +402,59 @@ export class AppManager {
     return Boolean(user && app && (user.role === 'admin' || app.ownerId === user.id));
   }
 
+  // Droits d'un compte sur une application : tout pour un administrateur et le créateur ; pour un membre, ceux que le
+  // créateur lui a laissés (tous par défaut). Un NAS n'a ni console, ni démarrage, ni variables, ni déploiement.
+  permsFor(user, app) {
+    if (!this.canAccess(user, app)) return null;
+    const perms = this.canManageMembers(user, app) ? fullAppPerms() : { ...fullAppPerms(), ...(app.memberPerms?.[user.id] || {}) };
+    if (!hasProcess(app.type)) for (const key of ['console', 'control', 'env', 'deploy']) perms[key] = false;
+    return perms;
+  }
+
+  can(user, app, perm) {
+    return Boolean(this.permsFor(user, app)?.[perm]);
+  }
+
+  assertPerm(user, app, perm) {
+    if (this.can(user, app, perm)) return;
+    if (!hasProcess(app.type) && ['console', 'control', 'env', 'deploy'].includes(perm)) throw new HttpError(400, 'Un NAS n’a ni console, ni démarrage, ni variables, ni déploiement');
+    throw new HttpError(403, `Vous n’avez pas le droit « ${APP_PERMS[perm]} » sur cette application : demandez-le à son créateur`);
+  }
+
+  // Droits d'un membre, réglés par le créateur ou un administrateur (onglet Utilisateurs de l'application)
+  setMemberPerms(user, id, userId, input) {
+    const app = this.getFor(user, id);
+    if (!this.canManageMembers(user, app)) throw new HttpError(403, 'Seuls le créateur de l’application et les administrateurs gèrent ses utilisateurs');
+    if (!app.members.includes(userId)) throw new HttpError(404, 'Ce compte n’est pas membre de l’application');
+    const current = { ...fullAppPerms(), ...(app.memberPerms?.[userId] || {}) };
+    for (const key of Object.keys(APP_PERMS)) if (key in (input || {})) current[key] = input[key] === true;
+    app.memberPerms = { ...(app.memberPerms || {}), [userId]: current };
+    this.store.save();
+    return this.members(user, id);
+  }
+
+  // Création permise ? Type autorisé pour ce compte, nombre d'applications et de serveurs, mémoire d'un serveur.
+  // NAS : administrateurs seulement.
+  assertCanCreate(user, type, input = {}) {
+    if (!user || user.role === 'admin') return;
+    if (type === 'nas') throw new HttpError(403, 'Seuls les administrateurs créent un NAS');
+    const p = accountPerms(user);
+    if (!p.createTypes.includes(type)) throw new HttpError(403, 'Votre compte n’a pas le droit de créer ce type d’application : demandez-le à un administrateur');
+    const mine = this.apps.filter((a) => a.ownerId === user.id);
+    if (p.maxApps && mine.length >= p.maxApps) throw new HttpError(403, `Limite atteinte : votre compte peut créer ${p.maxApps} application${p.maxApps > 1 ? 's' : ''} au maximum`);
+    if (isGame(type) && p.maxServers && mine.filter((a) => isGame(a.type)).length >= p.maxServers) {
+      throw new HttpError(403, `Limite atteinte : votre compte peut créer ${p.maxServers} serveur${p.maxServers > 1 ? 's' : ''} de jeu au maximum`);
+    }
+    this.assertRam(user, type === 'minecraft' ? input.mc?.ramMax : null);
+  }
+
+  // Mémoire maximale d'un serveur Minecraft pour ce compte (0 : sans limite)
+  assertRam(user, ramMax) {
+    if (!user || user.role === 'admin' || ramMax === undefined || ramMax === null) return;
+    const max = accountPerms(user).maxServerRam;
+    if (max && Number(ramMax) > max) throw new HttpError(403, `Mémoire limitée à ${max} Mo par serveur pour votre compte`);
+  }
+
   // Appli accessible par cet utilisateur ; sinon 404 (on ne révèle pas son existence).
   getFor(user, id) {
     const app = this.find(id);
@@ -398,7 +463,7 @@ export class AppManager {
   }
 
   list(user) {
-    return this.apps.filter((app) => !user || this.canAccess(user, app)).map((app) => this.serialize(app));
+    return this.apps.filter((app) => !user || this.canAccess(user, app)).map((app) => this.serialize(app, user));
   }
 
   // Liste affichée dans l'onglet Utilisateurs : le créateur (figé) puis les membres ; les administrateurs n'y
@@ -413,7 +478,8 @@ export class AppManager {
     const canManage = this.canManageMembers(user, app);
     return {
       owner: owner ? view(owner) : app.ownerId ? { id: app.ownerId, username: null, deleted: true } : null,
-      members: members.map(view),
+      members: members.map((u) => ({ ...view(u), perms: this.permsFor(u, app) })),
+      permLabels: APP_PERMS,
       canManage,
       // comptes qu'on peut ajouter : utilisateurs (non administrateurs) absents de la liste
       candidates: canManage
@@ -443,6 +509,7 @@ export class AppManager {
     if (userId === app.ownerId) throw new HttpError(400, 'Le créateur de l’application ne peut pas être retiré de la liste');
     if (app.members.includes(userId)) {
       app.members = app.members.filter((m) => m !== userId);
+      if (app.memberPerms) delete app.memberPerms[userId];
       this.store.save();
       const target = this.store.data.users.find((u) => u.id === userId);
       this.logsFor(app.id).system(`Accès retiré à « ${target?.username || userId} » par « ${user.username} »`);
@@ -456,6 +523,7 @@ export class AppManager {
     for (const app of this.apps) {
       if (app.members.includes(userId)) {
         app.members = app.members.filter((m) => m !== userId);
+        if (app.memberPerms) delete app.memberPerms[userId];
         changed = true;
       }
     }
@@ -477,29 +545,106 @@ export class AppManager {
     return id;
   }
 
+  // Ports déjà pris : ceux des applications (et les 15 ports attitrés des serveurs), le panel, le SFTP
+  usedPorts(exceptId = null) {
+    const used = new Set([this.config.port, this.store.data.settings.sftp?.port].filter(Boolean));
+    for (const a of this.apps) {
+      if (a.id === exceptId) continue;
+      if (a.port) used.add(a.port);
+      for (const x of a.extraPorts || []) used.add(x.port);
+    }
+    for (const r of this.store.data.settings.ports?.rules || []) used.add(r.port);
+    return used;
+  }
+
   async allocatePort(exceptId = null) {
     const { start, end } = this.store.data.settings.portRange;
-    const used = new Set(this.apps.filter((a) => a.id !== exceptId && a.port).map((a) => a.port));
-    used.add(this.config.port);
+    const used = this.usedPorts(exceptId);
     for (let port = start; port <= end; port++) {
       if (!used.has(port) && (await isPortFree(port))) return port;
     }
     throw new HttpError(409, `Aucun port libre entre ${start} et ${end}`);
   }
 
-  // Serveur Minecraft : le port habituel (25565) s'il est libre, sinon le suivant. Si la box n'ouvre qu'une plage
-  // de ports (IPv4 partagée), un port de cette plage, pour que le serveur reste joignable depuis Internet.
-  async allocateMinecraftPort(exceptId = null) {
-    const used = new Set(this.apps.filter((a) => a.id !== exceptId && a.port).map((a) => a.port));
-    used.add(this.config.port);
+  // Serveur de jeu : le port habituel du jeu (Minecraft 25565, FiveM 30120) s'il est libre, sinon le suivant. Si la
+  // box n'ouvre qu'une plage de ports (IPv4 partagée), un port de cette plage, joignable depuis Internet.
+  async allocateMinecraftPort(exceptId = null, usual = MC_PORT) {
+    const used = this.usedPorts(exceptId);
+    // le port de txAdmin (40120) n'est jamais donné au jeu
+    used.add(TXADMIN_PORT);
     const range = this.publicPortRange();
-    const start = range && (MC_PORT < range[0] || MC_PORT > range[1]) ? Math.max(range[0], 1024) : MC_PORT;
+    const start = range && (usual < range[0] || usual > range[1]) ? Math.max(range[0], 1024) : usual;
     const end = range ? range[1] : 65535;
     for (let port = start; port <= Math.min(end, start + 199); port++) {
       if (!used.has(port) && (await isPortFree(port))) return port;
     }
     if (range) throw new HttpError(409, `Aucun port libre entre ${range[0]} et ${range[1]} : indiquez-en un`);
     return this.allocatePort(exceptId);
+  }
+
+  // 15 ports attitrés d'un serveur de jeu (plugins, voix, RCON, txAdmin…) : de préférence juste après son port,
+  // tous libres et dans la plage de la box. Ils ne sont ouverts dans la box que s'ils sont cochés (Gestion de PORT).
+  async allocateExtraPorts(app) {
+    const used = this.usedPorts(app.id);
+    used.add(app.port);
+    const range = this.publicPortRange();
+    const lo = range ? Math.max(range[0], 1024) : 1024;
+    const hi = range ? range[1] : 65535;
+    const blockFree = async (first) => {
+      for (let p = first; p < first + EXTRA_PORTS; p++) if (p < lo || p > hi || used.has(p) || p === FIVEM_PORT || !(await isPortFree(p))) return false;
+      return true;
+    };
+    const starts = [app.port + 1];
+    for (let p = Math.max(lo, app.port + 1); p + EXTRA_PORTS - 1 <= hi && starts.length < 400; p += EXTRA_PORTS) starts.push(p);
+    for (let p = lo; p + EXTRA_PORTS - 1 <= hi && starts.length < 800; p += EXTRA_PORTS) starts.push(p);
+    for (const first of starts) {
+      if (await blockFree(first)) {
+        const defaults = app.type === 'fivem' ? ['txAdmin (interface web)'] : [];
+        return Array.from({ length: EXTRA_PORTS }, (_, i) => ({ port: first + i, label: defaults[i] || '', proto: 'tcp', open: false }));
+      }
+    }
+    throw new HttpError(409, `Pas de bloc de ${EXTRA_PORTS} ports libres${range ? ` entre ${range[0]} et ${range[1]}` : ''} pour ce serveur`);
+  }
+
+  // Description et protocole des ports attitrés (onglet Ports du serveur). L'ouverture dans la box se règle dans
+  // Paramètres → Gestion de PORT (setExtraOpen).
+  updateExtraPorts(id, list) {
+    const app = this.get(id);
+    if (!isGame(app.type) || !app.extraPorts) throw new HttpError(400, 'Seuls les serveurs de jeu ont des ports attitrés');
+    if (!Array.isArray(list)) throw new HttpError(400, 'Liste de ports invalide');
+    for (const item of list) {
+      const x = app.extraPorts.find((e) => e.port === Number(item?.port));
+      if (!x) throw new HttpError(400, `Le port ${item?.port} n’est pas attitré à ce serveur`);
+      if ('label' in item) x.label = str(item.label, 60, 'description');
+      if ('proto' in item) {
+        if (!EXTRA_PROTOS.includes(item.proto)) throw new HttpError(400, 'Protocole inconnu (TCP, UDP ou les deux)');
+        x.proto = item.proto;
+      }
+    }
+    this.store.save();
+    this.onPortsChange();
+    return this.serialize(app);
+  }
+
+  setExtraOpen(id, port, open) {
+    const app = this.get(id);
+    const x = app.extraPorts?.find((e) => e.port === Number(port));
+    if (!x) throw new HttpError(404, `Le port ${port} n’est pas attitré à « ${app.name} »`);
+    x.open = open === true;
+    this.store.save();
+  }
+
+  // Serveurs créés avant les ports attitrés : leurs 15 ports sont réservés au démarrage du panel
+  async ensureExtraPorts() {
+    for (const app of this.apps) {
+      if (!isGame(app.type) || !app.port || app.extraPorts?.length) continue;
+      try {
+        app.extraPorts = await this.allocateExtraPorts(app);
+        this.store.save();
+      } catch {
+        // aucun bloc libre : nouvel essai au prochain démarrage
+      }
+    }
   }
 
   get runtimeDir() {
@@ -515,8 +660,9 @@ export class AppManager {
     for (const key of ['startCommand', 'installCommand', 'buildCommand']) {
       if (key in input) app[key] = str(input[key], 1000, key);
     }
-    if (app.type !== 'static' && app.type !== 'minecraft' && !app.startCommand) throw new HttpError(400, 'La commande de démarrage est obligatoire');
+    if ((app.type === 'bot' || app.type === 'node') && !app.startCommand) throw new HttpError(400, 'La commande de démarrage est obligatoire');
     if ('mc' in input && app.type === 'minecraft') app.mc = cleanMinecraft(input.mc || {}, app.mc);
+    if ('fivem' in input && app.type === 'fivem') app.fivem = cleanFivem(input.fivem || {}, app.fivem);
     if ('staticDir' in input) app.staticDir = cleanRelDir(input.staticDir);
     if ('spa' in input) app.spa = Boolean(input.spa);
     if ('autoRestart' in input) app.autoRestart = Boolean(input.autoRestart);
@@ -532,13 +678,16 @@ export class AppManager {
     if ('port' in input && needsPort(app.type)) {
       const port = cleanPort(input.port);
       if (port === this.config.port) throw new HttpError(409, `Le port ${port} est celui du panel AstraPanel lui-même : choisissez-en un autre`);
+      // txAdmin refuse que le jeu prenne son propre port web
+      if (app.type === 'fivem' && port === TXADMIN_PORT) throw new HttpError(400, `Le port ${TXADMIN_PORT} est réservé à l’interface de txAdmin : choisissez-en un autre pour le jeu`);
       // serveur de jeux : un nouveau port doit être joignable depuis Internet (IPv4 partagée : plage de la box)
-      const range = app.type === 'minecraft' && port && port !== app.port ? this.publicPortRange() : null;
+      const range = isGame(app.type) && port && port !== app.port ? this.publicPortRange() : null;
       if (range && (port < range[0] || port > range[1])) {
         throw new HttpError(400, `Le port ${port} n’est pas joignable depuis Internet : votre box (IPv4 partagée) n’ouvre que les ports ${range[0]} à ${range[1]}`);
       }
-      const other = port && this.apps.find((a) => a.id !== app.id && a.port === port);
+      const other = port && this.apps.find((a) => a.id !== app.id && (a.port === port || a.extraPorts?.some((x) => x.port === port)));
       if (other) throw new HttpError(409, `Le port ${port} est déjà utilisé par « ${other.name} »`);
+      if (port && app.extraPorts?.some((x) => x.port === port)) throw new HttpError(409, `Le port ${port} est un des ports attitrés de ce serveur`);
       app.port = port;
     }
   }
@@ -546,27 +695,31 @@ export class AppManager {
   async create(input, user = null) {
     const { type } = input;
     if (!TYPES.includes(type)) throw new HttpError(400, 'Type d’application invalide');
+    this.assertCanCreate(user, type, input);
     const source = input.source || 'empty';
     if (!SOURCES.includes(source)) throw new HttpError(400, 'Source invalide');
     const name = str(input.name, 60, 'nom');
     if (!name) throw new HttpError(400, 'Le nom est obligatoire');
 
     const mc = type === 'minecraft';
-    if (mc && source !== 'empty') throw new HttpError(400, 'Un serveur Minecraft se crée sans code source : le panel télécharge le serveur');
+    const game = isGame(type);
+    const nas = type === 'nas';
+    if ((game || nas) && source !== 'empty') throw new HttpError(400, game ? 'Un serveur de jeu se crée sans code source : le panel télécharge le serveur' : 'Un NAS se crée vide');
+    if (type === 'fivem' && !fivemSupported()) throw new HttpError(400, 'FiveM ne fonctionne que sur un processeur x86-64 (PC) : FXServer n’existe pas pour ARM (Raspberry Pi)');
     const app = {
       id: this.makeId(name),
       name,
       type,
-      startCommand: source === 'template' ? TEMPLATES[type].startCommand : type === 'static' || mc ? '' : 'npm start',
-      installCommand: mc ? '' : 'npm install',
+      startCommand: source === 'template' ? TEMPLATES[type].startCommand : type === 'static' || game || nas ? '' : 'npm start',
+      installCommand: game || nas ? '' : 'npm install',
       buildCommand: '',
       staticDir: '.',
       spa: false,
       port: null,
       domains: [],
       env: {},
-      autoRestart: true,
-      startOnBoot: true,
+      autoRestart: !nas,
+      startOnBoot: !nas,
       git: null,
       desired: 'stopped',
       ownerId: user?.id ?? null, // créateur : toujours dans la liste des utilisateurs de l'appli
@@ -576,10 +729,13 @@ export class AppManager {
       updatedAt: Date.now(),
     };
     if (mc) app.mc = { ...MC_DEFAULTS };
+    if (type === 'fivem') app.fivem = { ...FIVEM_DEFAULTS };
     this.applyFields(app, input);
     if (source === 'git' && !app.git) throw new HttpError(400, 'L’URL du dépôt Git est obligatoire');
     if (mc && !app.mc.eula) throw new HttpError(400, 'Acceptez le CLUF de Minecraft pour créer un serveur');
-    if (needsPort(type) && !app.port) app.port = mc ? await this.allocateMinecraftPort() : await this.allocatePort();
+    if (type === 'fivem' && app.fivem.mode === 'direct' && !app.fivem.licenseKey) throw new HttpError(400, 'Clé de licence obligatoire sans txAdmin : créez-la sur portal.cfx.re (Server Registration Keys)');
+    if (needsPort(type) && !app.port) app.port = game ? await this.allocateMinecraftPort(null, type === 'fivem' ? FIVEM_PORT : MC_PORT) : await this.allocatePort();
+    if (game) app.extraPorts = await this.allocateExtraPorts(app);
     // emplacement choisi pour ce type d'application (un disque de données), sinon data/apps
     const base = this.baseFor(type);
     if (base) {
@@ -601,25 +757,28 @@ export class AppManager {
     this.logsFor(app.id).system(`Application « ${app.name} » créée`);
 
     const routing = app.domains.length ? await this.publish() : {};
-    if (mc) this.onPortsChange();
+    if (game) this.onPortsChange();
     if (source === 'git' || source === 'template') this.runTask(app.id, 'deploy', { start: Boolean(input.start) });
-    // serveur Minecraft : téléchargement de Java et du serveur, puis démarrage (suivi dans la console)
-    if (mc) this.runTask(app.id, 'deploy', { start: input.start !== false });
-    return { app: this.serialize(app), ...routing };
+    // serveur de jeu : téléchargement du serveur (et de Java), puis démarrage (suivi dans la console)
+    if (game) this.runTask(app.id, 'deploy', { start: input.start !== false });
+    return { app: this.serialize(app, user), ...routing };
   }
 
   async update(id, input) {
     const app = this.get(id);
     const copy = structuredClone(app);
     this.applyFields(copy, input);
-    if (needsPort(copy.type) && !copy.port) copy.port = copy.type === 'minecraft' ? await this.allocateMinecraftPort(copy.id) : await this.allocatePort(copy.id);
+    if (needsPort(copy.type) && !copy.port) copy.port = isGame(copy.type) ? await this.allocateMinecraftPort(copy.id, copy.type === 'fivem' ? FIVEM_PORT : MC_PORT) : await this.allocatePort(copy.id);
     const routingChanged = JSON.stringify([app.domains, app.port]) !== JSON.stringify([copy.domains, copy.port]);
-    const serverChanged = copy.type === 'minecraft' && (copy.mc.flavor !== app.mc?.flavor || copy.mc.version !== app.mc?.version);
+    const serverChanged =
+      (copy.type === 'minecraft' && (copy.mc.flavor !== app.mc?.flavor || copy.mc.version !== app.mc?.version)) ||
+      (copy.type === 'fivem' && (copy.fivem.build !== app.fivem?.build || copy.fivem.mode !== app.fivem?.mode));
+    if (copy.type === 'fivem' && copy.fivem.mode === 'direct' && !copy.fivem.licenseKey) throw new HttpError(400, 'Clé de licence obligatoire sans txAdmin : créez-la sur portal.cfx.re (Server Registration Keys)');
     Object.assign(app, copy, { updatedAt: Date.now() });
     this.store.save();
     const routing = routingChanged ? await this.publish() : {};
-    if (routingChanged && copy.type === 'minecraft') this.onPortsChange();
-    // autre version ou autre type de serveur Minecraft : téléchargé tout de suite (redémarré s'il tournait)
+    if (routingChanged && isGame(copy.type)) this.onPortsChange();
+    // autre version ou autre type de serveur : téléchargé tout de suite (redémarré s'il tournait)
     if (serverChanged && !this.rt(id).busy) this.runTask(id, 'deploy');
     return { app: this.serialize(app), ...routing };
   }
@@ -639,7 +798,7 @@ export class AppManager {
     const logFile = path.join(this.config.logsDir, `${id}.log`);
     await Promise.all([rm(logFile, { force: true }), rm(`${logFile}.1`, { force: true })]);
     await rm(this.dir(app), { recursive: true, force: true });
-    if (app.type === 'minecraft') this.onPortsChange();
+    if (isGame(app.type)) this.onPortsChange();
     return app.domains?.length ? this.publish() : {};
   }
 
@@ -657,6 +816,8 @@ export class AppManager {
       ...app.env,
       ASTRA_APP_ID: app.id,
       ASTRA_APP_NAME: app.name,
+      // serveur de jeu : ses 15 ports attitrés (plugins, voix, RCON…)
+      ...(app.extraPorts?.length ? { ASTRA_EXTRA_PORTS: app.extraPorts.map((x) => x.port).join(',') } : {}),
     };
     if (app.port) env.PORT = String(app.port);
     return env;
@@ -722,7 +883,7 @@ export class AppManager {
   }
 
   isAstraPanelCode(app) {
-    if (app.type === 'static' || app.type === 'minecraft') return false;
+    if (app.type === 'static' || isGame(app.type) || app.type === 'nas') return false;
     const dir = this.dir(app);
     const isPanel = (base) => {
       try {
@@ -773,6 +934,14 @@ export class AppManager {
   async launch(app, { userAction = false } = {}) {
     const rt = this.rt(app.id);
     if (rt.child) return;
+    if (!hasProcess(app.type)) {
+      if (app.desired !== 'stopped') {
+        app.desired = 'stopped';
+        this.store.save();
+      }
+      if (userAction) throw new HttpError(400, 'Un NAS ne se démarre pas : ses fichiers sont toujours disponibles');
+      return;
+    }
     // disque de l'application absent : pause (démarrage dès son retour), jamais de dossier recréé sur la carte SD
     if (!this.storageReady(app)) {
       const found = await this.findAppFolder(app);
@@ -806,10 +975,17 @@ export class AppManager {
     }
     if (app.type === 'minecraft') {
       const java = app.mcInstalled?.java && javaBin(this.runtimeDir, app.mcInstalled.java);
-      if (!java || !existsSync(java) || !existsSync(path.join(this.dir(app), JAR))) {
+      if (!java || !existsSync(java) || !serverReady(this.dir(app), app.mcInstalled)) {
         return refuse('Le serveur Minecraft n’est pas encore installé', 'Cliquez sur « Déployer maintenant » dans l’onglet Déploiement : le panel télécharge Java et le serveur.');
       }
       await setServerPort(this.dir(app), app.port).catch(() => {});
+    }
+    if (app.type === 'fivem') {
+      if (!fivemSupported()) return refuse('FiveM ne fonctionne que sur un processeur x86-64 (PC)', 'FXServer n’existe pas pour ARM (Raspberry Pi).');
+      if (!app.fivemInstalled || !existsSync(path.join(this.dir(app), FX_DIR, 'run.sh'))) {
+        return refuse('Le serveur FiveM n’est pas encore installé', 'Cliquez sur « Déployer maintenant » dans l’onglet Déploiement : le panel télécharge FXServer.');
+      }
+      if (app.fivem.mode === 'direct') await writeServerCfg(this.dir(app), app.port, app.fivem).catch(() => {});
     }
     if (app.type !== 'static' && this.packageManagerWithoutPackage(app, app.startCommand)) {
       return refuse(
@@ -865,10 +1041,19 @@ export class AppManager {
     let command;
     let args;
     let display;
+    let spawnCwd = cwd;
     if (app.type === 'minecraft') {
-      ({ command, args } = launchCommand(javaBin(this.runtimeDir, app.mcInstalled.java), app.mc, { flavor: app.mcInstalled.flavor }));
+      ({ command, args } = launchCommand(javaBin(this.runtimeDir, app.mcInstalled.java), app.mc, { flavor: app.mcInstalled.flavor, launch: app.mcInstalled.launch }));
       const cores = app.mc.cores ? `${app.mc.cores} cœur${app.mc.cores > 1 ? 's' : ''}` : 'tous les cœurs';
-      display = `${FLAVORS[app.mcInstalled.flavor].label} ${app.mcInstalled.version} (Java ${app.mcInstalled.java}, ${app.mc.ramMin}–${app.mc.ramMax} Mo, ${cores})`;
+      const label = app.mcInstalled.flavor === 'forge' ? `Forge ${app.mcInstalled.build} (Minecraft ${app.mcInstalled.version})` : `${FLAVORS[app.mcInstalled.flavor].label} ${app.mcInstalled.version}`;
+      display = `${label} (Java ${app.mcInstalled.java}, ${app.mc.ramMin}–${app.mc.ramMax} Mo, ${cores})`;
+    } else if (app.type === 'fivem') {
+      const txPort = app.extraPorts?.[0]?.port || TXADMIN_PORT;
+      const fx = fivemLaunch(cwd, app.fivem, app.port, txPort);
+      ({ command, args } = fx);
+      spawnCwd = fx.cwd;
+      Object.assign(env, fx.env);
+      display = `FXServer ${app.fivemInstalled.build}${app.fivem.mode === 'txadmin' ? ` avec txAdmin (interface web : port ${txPort})` : ' (server.cfg)'}`;
     } else if (app.type === 'static') {
       env.STATIC_ROOT = path.resolve(cwd, app.staticDir || '.');
       env.STATIC_SPA = app.spa ? '1' : '0';
@@ -885,7 +1070,7 @@ export class AppManager {
     let child;
     try {
       // detached : l'app a son propre groupe de processus, qu'on peut arrêter en entier.
-      child = spawn(command, args, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      child = spawn(command, args, { cwd: spawnCwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (err) {
       log.system(`✖ Impossible de démarrer : ${err.message}`);
       rt.status = 'crashed';
@@ -984,8 +1169,9 @@ export class AppManager {
     if (!child) return Promise.resolve();
     rt.stopping = true;
     rt.status = 'stopping';
-    // serveur Minecraft : « stop » sur sa console (il sauvegarde les mondes), signal d'arrêt seulement s'il traîne
-    const graceful = app.type === 'minecraft' && child.stdin?.writable;
+    // serveur de jeu : commande d'arrêt sur sa console (Minecraft sauvegarde les mondes), signal seulement s'il traîne
+    const stopCommand = app.type === 'minecraft' ? 'stop' : app.type === 'fivem' && app.fivem?.mode === 'direct' ? 'quit' : null;
+    const graceful = Boolean(stopCommand) && child.stdin?.writable;
     return new Promise((resolve) => {
       const term = () => {
         if (!killGroup(child.pid, 'SIGTERM')) child.kill('SIGTERM');
@@ -1004,8 +1190,8 @@ export class AppManager {
         resolve();
       });
       if (graceful) {
-        this.logsFor(app.id).system('Arrêt du serveur (commande « stop » : sauvegarde des mondes)…');
-        child.stdin.write('stop\n');
+        this.logsFor(app.id).system(stopCommand === 'stop' ? 'Arrêt du serveur (commande « stop » : sauvegarde des mondes)…' : `Arrêt du serveur (commande « ${stopCommand} »)…`);
+        child.stdin.write(`${stopCommand}\n`);
       } else term();
     });
   }
@@ -1218,7 +1404,8 @@ export class AppManager {
     const app = this.get(id);
     const rt = this.rt(id);
     if (!TASKS[task]) throw new HttpError(400, 'Tâche inconnue');
-    if (app.type === 'minecraft' && task !== 'deploy') throw new HttpError(400, 'Serveur Minecraft : utilisez « Déployer maintenant » (téléchargement de Java et du serveur)');
+    if (!hasProcess(app.type)) throw new HttpError(400, 'Un NAS n’a pas de déploiement');
+    if (isGame(app.type) && task !== 'deploy') throw new HttpError(400, 'Serveur de jeu : utilisez « Déployer maintenant » (téléchargement du serveur)');
     this.assertIdle(rt);
     this.assertStorage(app);
     rt.busy = task;
@@ -1230,6 +1417,7 @@ export class AppManager {
     (async () => {
       try {
         if (app.type === 'minecraft') await this.mcInstall(app, log);
+        else if (app.type === 'fivem') await this.fivemInstall(app, log);
         else {
           if (task === 'deploy' && app.git) await this.gitSync(app, log);
           if (task === 'deploy' || task === 'install') await this.install(app, log, task === 'install');
@@ -1318,19 +1506,64 @@ export class AppManager {
     log.system(`Recherche de ${FLAVORS[mc.flavor].label} ${mc.version === 'latest' ? '(dernière version)' : mc.version}…`);
     const server = await resolveServer(mc.flavor, mc.version, signal);
     const java = await ensureJava(this.runtimeDir, server.java, { log, signal });
-    const jar = path.join(dir, JAR);
-    if (app.mcInstalled?.url === server.url && existsSync(jar)) log.system(`${server.label} déjà installé`);
-    else {
-      log.system(`Téléchargement de ${server.label}…`);
-      await download(server.url, jar, { log, label: server.label, sha256: server.sha256, sha1: server.sha1, signal });
+    let launch = null;
+    if (server.installer) {
+      // Forge : installateur officiel lancé une fois ; il télécharge Minecraft et les bibliothèques de Forge
+      if (app.mcInstalled?.url === server.url && serverReady(dir, app.mcInstalled)) {
+        log.system(`${server.label} déjà installé`);
+        launch = app.mcInstalled.launch;
+      } else {
+        const installer = path.join(dir, 'forge-installer.jar');
+        log.system(`Téléchargement de l’installateur de ${server.label}…`);
+        await download(server.url, installer, { log, label: `Installateur ${server.label}`, sha1: server.sha1, signal });
+        log.system('Installation du serveur Forge (Minecraft et bibliothèques de Forge : quelques minutes)…');
+        try {
+          await runCommand(java.bin, ['-jar', 'forge-installer.jar', '--installServer'], { ...this.taskOptions(app, log, 'Installation de Forge', baseEnv()), timeout: 30 * 60 * 1000 });
+        } finally {
+          await rm(installer, { force: true });
+        }
+        launch = forgeLaunch(dir, server.version, server.build);
+        if (!launch) throw new Error('installation de Forge incomplète : fichiers de lancement introuvables');
+        await mkdir(path.join(dir, 'mods'), { recursive: true });
+      }
+    } else {
+      const jar = path.join(dir, 'server.jar');
+      if (app.mcInstalled?.url === server.url && existsSync(jar)) log.system(`${server.label} déjà installé`);
+      else {
+        log.system(`Téléchargement de ${server.label}…`);
+        await download(server.url, jar, { log, label: server.label, sha256: server.sha256, sha1: server.sha1, signal });
+      }
     }
     await writeEula(dir, mc.eula);
     await setServerPort(dir, app.port);
     const current = this.find(app.id);
     if (!current) return;
-    current.mcInstalled = { flavor: mc.flavor, version: server.version, build: server.build, url: server.url, java: java.major, at: Date.now() };
+    current.mcInstalled = { flavor: mc.flavor, version: server.version, build: server.build, url: server.url, java: java.major, launch, at: Date.now() };
     this.store.save();
     log.system(`✔ ${server.label} prêt (Java ${java.major}) — port ${app.port}`);
+  }
+
+  // Serveur FiveM : FXServer (et, sans txAdmin, les ressources de base et server.cfg)
+  async fivemInstall(app, log) {
+    const rt = this.rt(app.id);
+    const abort = new AbortController();
+    rt.taskAbort = abort;
+    const dir = this.dir(app);
+    await mkdir(dir, { recursive: true });
+    const f = app.fivem || { ...FIVEM_DEFAULTS };
+    const installed = await installFivem(dir, f, app.port, {
+      log,
+      signal: abort.signal,
+      installed: app.fivemInstalled,
+      onSpawn: (child) => {
+        rt.taskChild = child;
+      },
+    });
+    const current = this.find(app.id);
+    if (!current) return;
+    current.fivemInstalled = installed;
+    this.store.save();
+    log.system(`✔ FXServer ${installed.build} prêt — port ${app.port}${f.mode === 'txadmin' ? ` ; txAdmin : port ${app.extraPorts?.[0]?.port || TXADMIN_PORT}, code d’accès affiché dans la console au premier démarrage` : ''}`);
   }
 
   async install(app, log, explicit) {
@@ -1433,6 +1666,7 @@ export class AppManager {
    * - simple redémarrage du panel (mise à jour…) : on remet chaque app dans l'état où elle était.
    */
   async bootstrap({ systemBoot = false } = {}) {
+    await this.ensureExtraPorts();
     for (const app of this.apps) {
       if (this.shuttingDown) return;
       const start = systemBoot ? app.startOnBoot !== false : app.desired === 'running';

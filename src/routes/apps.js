@@ -7,6 +7,8 @@ import { stripAnsi } from '../apps/logs.js';
 import { HttpError, readBody, receiveToFile, streamLog } from '../http/util.js';
 import { RANGE_LIST } from '../metrics.js';
 import { FLAVORS, listVersions, machineCores, machineMemory } from '../apps/minecraft.js';
+import { FIVEM_BUILDS, FIVEM_MODES, fivemSupported } from '../apps/fivem.js';
+import { accountPerms, fieldsPerms } from '../perms.js';
 import { publicIp } from '../tunnel.js';
 import { appLocations } from './disks.js';
 
@@ -20,7 +22,7 @@ export function sendDownload(res, file, size, name, type = 'application/octet-st
   createReadStream(file).pipe(res);
 }
 
-export function appRoutes(router, { apps, appMetrics, config, store, ports, tunnel }) {
+export function appRoutes(router, { apps, appMetrics, config, store, ports, tunnel, nasStats }) {
   // Domaines proposés pour les applications : zones du compte Cloudflare (mode « Géré depuis le panel », gardées
   // 5 minutes) et domaines déjà utilisés (applications, panel)
   let zoneCache = { at: 0, names: [] };
@@ -51,17 +53,46 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
   // L'accès aux routes /api/apps/:id… est vérifié une fois pour toutes dans server.js (apps.getFor).
   router.get('/api/apps', (ctx) => apps.list(ctx.user));
   router.post('/api/apps', async (ctx) => apps.create(await ctx.json(), ctx.user));
-  router.get('/api/apps/:id', (ctx) => apps.serialize(apps.get(ctx.params.id)));
-  router.patch('/api/apps/:id', async (ctx) => apps.update(ctx.params.id, await ctx.json()));
-  router.delete(
-    '/api/apps/:id',
-    async (ctx) => {
-      const result = await apps.remove(ctx.params.id);
-      appMetrics?.forget(ctx.params.id);
-      return result;
-    },
-    { admin: true },
-  );
+  router.get('/api/apps/:id', (ctx) => apps.serialize(apps.get(ctx.params.id), ctx.user));
+  router.patch('/api/apps/:id', async (ctx) => {
+    const input = await ctx.json();
+    const app = apps.get(ctx.params.id);
+    // variables, dépôt Git ou réglages : chacun son droit
+    for (const perm of fieldsPerms(input)) apps.assertPerm(ctx.user, app, perm);
+    if (app.type === 'minecraft') apps.assertRam(ctx.user, input.mc?.ramMax);
+    const result = await apps.update(ctx.params.id, input);
+    return { ...result, app: apps.serialize(apps.get(ctx.params.id), ctx.user) };
+  });
+  // suppression : administrateurs, ou le créateur si son compte en a le droit
+  router.delete('/api/apps/:id', async (ctx) => {
+    const app = apps.get(ctx.params.id);
+    if (ctx.user.role !== 'admin' && !(app.ownerId === ctx.user.id && accountPerms(ctx.user).deleteOwn)) {
+      throw new HttpError(403, 'Suppression réservée aux administrateurs (ou au créateur, si son compte en a le droit)');
+    }
+    const result = await apps.remove(ctx.params.id);
+    appMetrics?.forget(ctx.params.id);
+    return result;
+  });
+
+  // Ports attitrés d'un serveur de jeu (onglet Ports) : description et protocole ; ouverture dans la box
+  // réglée par un administrateur (Paramètres → Gestion de PORT)
+  router.get('/api/apps/:id/ports', (ctx) => {
+    const app = apps.get(ctx.params.id);
+    const routes = ports?.state?.routes || [];
+    return {
+      port: app.port,
+      extraPorts: (app.extraPorts || []).map((x) => ({ ...x, status: routes.find((r) => r.key === `extra:${app.id}:${x.port}`)?.status || null })),
+      range: ports?.range() || null,
+      boxManaged: Boolean(ports?.settings.enabled),
+    };
+  });
+  router.patch('/api/apps/:id/ports', async (ctx) => {
+    const { ports: list } = await ctx.json();
+    return { app: apps.updateExtraPorts(ctx.params.id, list) };
+  });
+
+  // FiveM : disponible sur cette machine ? (FXServer n'existe que pour x86-64)
+  router.get('/api/fivem', () => ({ supported: fivemSupported(), arch: process.arch, modes: FIVEM_MODES, builds: FIVEM_BUILDS }));
 
   router.get('/api/domains', async (ctx) => ({ domains: await rootDomains(ctx.user) }));
 
@@ -108,6 +139,13 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
     };
   });
 
+  // NAS : place occupée, historique et disque (onglet Statistiques)
+  router.get('/api/apps/:id/storage-stats', async (ctx) => {
+    const app = apps.get(ctx.params.id);
+    if (app.type !== 'nas') throw new HttpError(400, 'Statistiques de stockage : NAS seulement');
+    return nasStats.query(app);
+  });
+
   // dossier de l'application déplacé vers un autre disque (base : un des emplacements proposés, null : data/apps)
   router.post(
     '/api/apps/:id/move',
@@ -145,6 +183,7 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
     return apps.addMember(ctx.user, ctx.params.id, String(userId || ''));
   });
   router.delete('/api/apps/:id/members/:userId', (ctx) => apps.removeMember(ctx.user, ctx.params.id, ctx.params.userId));
+  router.patch('/api/apps/:id/members/:userId', async (ctx) => apps.setMemberPerms(ctx.user, ctx.params.id, ctx.params.userId, (await ctx.json()).perms));
 
   router.post('/api/apps/:id/webhook', (ctx) => ({ webhookToken: apps.regenerateWebhook(ctx.params.id) }));
 
@@ -159,7 +198,7 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
       await rm(tmp, { force: true });
     }
     if (q(ctx, 'deploy') === '1') apps.runTask(app.id, 'deploy', { start: q(ctx, 'start') === '1' });
-    return apps.serialize(app);
+    return apps.serialize(app, ctx.user);
   });
 
   // --- Journaux -----------------------------------------------------------

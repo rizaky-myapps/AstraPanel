@@ -16,7 +16,7 @@ ARM ou serveur loué (VPS) chez un hébergeur.
 6. [Première connexion et tableau de bord](#6-première-connexion-et-tableau-de-bord)
 7. [Héberger un bot Discord](#7-héberger-un-bot-discord)
 8. [Héberger un site web](#8-héberger-un-site-web)
-9. [Héberger un serveur Minecraft](#9-héberger-un-serveur-minecraft)
+9. [Héberger un serveur de jeu (Minecraft, FiveM)](#9-héberger-un-serveur-de-jeu-minecraft-fivem)
 10. [Gérer les fichiers d'une application](#10-gérer-les-fichiers-dune-application)
 11. [Mettre vos sites en ligne sur Internet](#11-mettre-vos-sites-en-ligne-sur-internet)
 12. [Déploiement automatique depuis GitHub](#12-déploiement-automatique-depuis-github)
@@ -207,14 +207,18 @@ panel se présente comme le **bureau d'un système d'exploitation** :
     (**Mon compte**, thème **Automatique / Clair / Sombre**, aide, **Se déconnecter**) ;
 - chaque page s'ouvre en **plein écran** dans une fenêtre posée sur le fond d'écran : la page elle-même ne défile
   jamais, seul le contenu de la fenêtre défile quand il est long (la console, elle, remplit exactement la fenêtre) ;
+- en laissant la souris **une demi-seconde** sur une application (panneau latéral ou tuile du tableau de bord), un
+  **aperçu** s'affiche : son état et ses courbes de **processeur** et de **mémoire** de la dernière heure ;
 - le **clic droit** ouvre le menu du panel : sur une application (panneau latéral ou bureau) pour l'ouvrir, aller
-  à sa console, ses statistiques, ses fichiers, la démarrer, l'arrêter ou la redémarrer, et, si elle a un domaine,
+  à sa console, ses fichiers, ses paramètres, ses statistiques, la démarrer, l'arrêter ou la redémarrer (selon vos
+  droits sur elle), et, si elle a un domaine,
   **Ouvrir <domaine>** (un site, dans un nouvel onglet) ou **Copier l'IP** (un serveur de jeux : copie son adresse
   de connexion) ; ailleurs pour rechercher,
   créer une application, actualiser, changer de thème ou masquer le panneau latéral. Dans les champs de saisie, et
   avec **Maj + clic droit**, c'est le menu habituel du navigateur ;
-- le panel a un **thème sombre et un thème clair** : par défaut (et pour tout nouveau compte) il est en
-  **automatique** et suit le réglage de votre appareil ; **Mon compte → Apparence** (menu du compte, en haut à droite) permet aussi de
+- le panel a un **thème sombre et un thème clair**, qui se remplacent en **fondu** : par défaut (et pour tout
+  nouveau compte) il est en **automatique** et suit le réglage de votre appareil. Le fond d'écran est un **dégradé
+  flouté** entre les deux couleurs de l'apparence choisie ; **Mon compte → Apparence** (menu du compte, en haut à droite) permet aussi de
   choisir la couleur du panel et du fond d'écran (voir l'étape 13).
 
 Le **tableau de bord** (adresse `/home`) est le bureau lui-même, sans fenêtre : ses widgets sont posés sur le fond
@@ -230,9 +234,11 @@ d'écran :
   application** en crée une ;
 - le bloc **Machine** : son nom, son système, depuis quand elle est allumée, son adresse IP et les versions de Node.js
   et d'AstraPanel ;
-- en dessous, les **graphiques** du processeur, de la température et de la mémoire, avec le choix de la période :
-  **1 h, 12 h, 24 h, 3 j ou 7 j**. Survolez une courbe pour lire la valeur à un instant donné. L'historique se
-  remplit au fil du temps (il est conservé 7 jours) ;
+- l'**historique** est dans la page **Statistiques** (panneau latéral, sous **Tableau de bord**, adresse `/stats`) :
+  valeurs actuelles et moyennes, puis les **graphiques** du processeur, de la température, de la mémoire et du
+  **trafic réseau** (reçu et envoyé, en octets par seconde, sur les interfaces physiques et Wi-Fi de la machine), avec
+  le choix de la période : **1 h, 12 h, 24 h, 3 j ou 7 j**. Survolez une courbe pour lire la valeur à un instant
+  donné. L'historique se remplit au fil du temps (il est conservé 7 jours) ;
 - un clic sur la jauge **Stockage** (administrateurs) ouvre l'onglet **Stockage** : **tous les disques** de la
   machine (carte SD, SSD, disque dur, disque USB…), avec leur taille, leur occupation et leurs badges : **Système**,
   **À formater**, et le **type des applications** qu'il contient (**Bots**, **Sites**, **Serveurs**, avec leur nombre). **Double-cliquez** sur un disque (un simple appui
@@ -242,14 +248,16 @@ d'écran :
   archive…). Voir aussi [Disques de données](#disques-de-données--formater-monter-y-mettre-des-applications).
 
 Vos applications sont aussi listées dans le **panneau latéral**, sous **Tableau de bord** et **Paramètres**, rangées par
-catégorie : **Bots**, **Sites** (Node.js et statiques) et **Serveurs** (Minecraft). Pour changer l'ordre, **glissez** une
+catégorie : **Bots**, **Sites** (Node.js et statiques), **Serveurs** (Minecraft, FiveM) et **NAS**. Pour changer l'ordre, **glissez** une
 application à la place voulue dans sa catégorie (sur téléphone : **appui long**, puis glissez ; au clavier : **Alt + ↑ / ↓**
 sur l'application sélectionnée ; **Échap** pendant le glissement annule). Les tuiles du tableau de bord suivent le même
 ordre et se déplacent de la même façon. L'ordre est enregistré avec votre compte : chacun range ses applications comme il
 veut, sur tous ses appareils. Le petit
 **+** à côté du mot **Applications** en crée une nouvelle (comme la tuile **Ajouter** du tableau de bord). Chaque application a
-ses onglets (Console, Statistiques, Fichiers, Variables, Déploiement, Paramètres, Utilisateurs) ; quand vous passez
-d'une application à l'autre, le panel garde l'onglet ouvert (par exemple **Fichiers**) au lieu de revenir à la console.
+ses onglets, dans cet ordre : **Console, Fichiers, Variables, Déploiement, Paramètres, Utilisateurs, Statistiques** (un
+serveur de jeu a aussi **Ports** ; un NAS n'a que Fichiers, Paramètres, Utilisateurs et Statistiques ; un onglet dont
+vous n'avez pas le droit est masqué). Quand vous passez d'une application à l'autre, le panel garde l'onglet ouvert
+(par exemple **Fichiers**) au lieu de revenir à la console.
 
 L'onglet **Statistiques** d'une application montre sa charge **processeur** et sa **mémoire vive** : valeurs actuelles,
 pics de la période, durée depuis le démarrage, puis deux **graphiques** sur **1 h, 12 h, 24 h, 3 j ou 7 j** (survolez une
@@ -393,17 +401,20 @@ Choisissez le type **Site statique** :
 Une page `404.html` à la racine du dossier servi est utilisée pour les pages introuvables. Les fichiers et dossiers
 cachés (`.git`, `.env`…) ne sont jamais servis.
 
-## 9. Héberger un serveur Minecraft
+## 9. Héberger un serveur de jeu (Minecraft, FiveM)
 
-AstraPanel héberge aussi des **serveurs Minecraft Java Edition** : il télécharge le serveur et la version de Java
-qu'il demande, puis le lance avec la mémoire et le nombre de cœurs que vous choisissez.
+AstraPanel héberge des **serveurs de jeu** : **Minecraft Java Edition** (Paper, Forge pour les mods, ou Vanilla) et
+**FiveM** (GTA V multijoueur). Il télécharge le serveur (et, pour Minecraft, la version de Java qu'il demande), puis
+le lance. À la création, choisissez **Serveur de jeu** dans **Type d'application**, puis le **jeu** : les options
+du serveur changent selon le jeu.
 
 ### 9.1 Créer le serveur
 
 1. Cliquez sur le **+** à côté de **Applications** : la page **Nouvelle application** s'ouvre.
-2. Donnez un **nom** au serveur, puis choisissez **Serveur Minecraft** dans le menu **Type d'application**.
-3. **Serveur** : **Paper** (recommandé : plus rapide, et compatible avec les plugins Bukkit / Spigot) ou **Vanilla**
-   (le serveur officiel de Mojang, sans modification).
+2. Donnez un **nom** au serveur, choisissez **Serveur de jeu** dans le menu **Type d'application**, puis
+   **Minecraft** dans **Jeu** (pour FiveM, voir [9.5](#95-serveur-fivem)).
+3. **Serveur** : **Paper** (recommandé : plus rapide, et compatible avec les plugins Bukkit / Spigot), **Forge**
+   (moddé : les mods Forge) ou **Vanilla** (le serveur officiel de Mojang, sans modification).
 4. **Version** : **Dernière version** (la plus récente à chaque mise à jour du serveur) ou une version précise.
 5. **Mémoire minimale** et **maximale**, en Go : comptez 2 à 4 Go au maximum pour quelques joueurs, davantage avec
    beaucoup de joueurs ou de plugins. Gardez de la mémoire pour le système et vos autres applications.
@@ -414,7 +425,10 @@ qu'il demande, puis le lance avec la mémoire et le nombre de cœurs que vous ch
 
 La console s'ouvre : le panel télécharge Java (Eclipse Temurin, la version que demande Minecraft : Java 25 pour les
 versions 26.x, Java 21 pour les versions 1.20.5 à 1.21.x…), puis le serveur, en vérifiant chaque fichier, et le
-démarre. Au premier démarrage, le serveur prépare le monde (une à deux minutes). Il est prêt quand la console affiche
+démarre. **Forge** : le panel télécharge l'installateur officiel de Forge (la version conseillée pour la version de
+Minecraft choisie) et le lance une fois ; il prépare Minecraft et les bibliothèques de Forge (quelques minutes, suivi
+dans la console). Déposez ensuite les **mods** (`.jar`, les mêmes que ceux des joueurs) dans le dossier `mods`
+(onglet **Fichiers**), puis redémarrez. Au premier démarrage, le serveur prépare le monde (une à deux minutes). Il est prêt quand la console affiche
 `Done (…)! For help, type "help"`.
 
 ### 9.2 Se connecter au serveur
@@ -496,6 +510,43 @@ Bon à savoir :
 - les **sites** n'ont pas besoin d'ouvrir de port : ils passent par le tunnel Cloudflare. N'ouvrez jamais le port du
   panel (8080).
 
+### 9.5 Serveur FiveM
+
+FiveM fait tourner **FXServer**, le serveur officiel de Cfx.re. Il n'existe que pour les processeurs **x86-64**
+(PC) : pas de FiveM sur un Raspberry Pi ou une autre machine ARM (le choix est alors grisé).
+
+1. **Nouvelle application** → **Serveur de jeu** → **FiveM**.
+2. **Gestion** :
+   - **txAdmin** (recommandé) : l'interface web fournie avec FiveM installe le serveur (recettes ESX, QBCore…),
+     gère les joueurs, les sauvegardes et les redémarrages. Au premier démarrage, la console du panel affiche un
+     **code à 4 chiffres** : cliquez sur **txAdmin** en haut de la page du serveur (interface web, sur le réseau
+     local), entrez le code et liez votre compte Cfx.re, puis suivez l'assistant. Le panel impose à txAdmin le
+     **port du jeu** et son **port web** (le premier des ports attitrés) ;
+   - **server.cfg** : FXServer seul. Le panel prépare `server-data` (ressources de base de Cfx.re) et
+     `server-data/server.cfg` ; il tient lui-même les lignes du port, de la clé, du nom et du nombre de joueurs, le
+     reste du fichier est à vous (onglet **Fichiers**).
+3. **Version de FXServer** : **Recommandée** (stable) ou **Dernière**.
+4. **Clé de licence** (`cfxk_…`, gratuite, sur [portal.cfx.re](https://portal.cfx.re/servers/registration-keys)) :
+   obligatoire en mode server.cfg ; avec txAdmin, elle pré-remplit son assistant.
+5. **Joueurs maximum**, **port** (30120 par défaut, en **TCP et UDP**) et **nom de domaine** (comme pour Minecraft :
+   enregistrement « DNS uniquement » vers la box ; les joueurs tapent `connect rp.mondomaine.fr` dans la console F8,
+   avec `:port` si ce n'est pas 30120).
+
+Le panel télécharge FXServer puis le démarre (suivi dans la console). **Déploiement → Mettre à jour le serveur**
+télécharge la version choisie ; vos ressources, `server.cfg` et les données de txAdmin (`txData`) sont gardés.
+
+### 9.6 Ports attitrés d'un serveur
+
+Chaque serveur de jeu reçoit **15 ports attitrés**, réservés pour lui (plugins, chat vocal, RCON, carte web,
+txAdmin…) : de préférence juste après son port (25566 à 25580 pour un serveur sur 25565), dans la plage de la box
+avec une IPv4 partagée. Aucune autre application ne peut les prendre.
+
+- L'onglet **Ports** du serveur les liste : donnez à chacun une **description** et son **protocole** (TCP, UDP ou
+  les deux), puis **Enregistrer**. Le serveur reçoit leur liste dans la variable `ASTRA_EXTRA_PORTS`.
+- Ils sont **fermés** dans la box tant qu'un administrateur ne les coche pas : **Paramètres → Gestion de PORT**,
+  ligne du serveur, **15 ports attitrés** déplie la liste ; l'interrupteur d'un port l'ouvre (ou le ferme). La
+  colonne **Box** de l'onglet Ports montre leur état.
+
 ## 10. Gérer les fichiers d'une application
 
 L'onglet **Fichiers** de chaque application est un gestionnaire de fichiers complet :
@@ -557,6 +608,12 @@ panel »). La carte affiche où en sont le DNS et la box.
 partagée (Free : ports 49152 à 65535), le panel le place tout seul dans cette plage dès qu'il la connaît
 (**52022** au lieu de 2022 si ce port est libre), l'inscrit dans le journal et ouvre le nouveau port dans la box ;
 un port hors de la plage est refusé. Pensez à mettre à jour le port dans les logiciels déjà configurés.
+
+**NAS.** Un administrateur peut créer un **NAS** (**Nouvelle application** → **NAS**) : un dossier de stockage, sans
+programme à lancer, accessible par l'onglet **Fichiers**, le **SFTP** et le **lecteur réseau** (ci-dessous). Il n'a que
+les onglets **Fichiers, Paramètres, Utilisateurs et Statistiques** ; ses statistiques montrent la place occupée et le
+nombre de fichiers (mesurés toutes les heures, gardés 30 jours) et l'espace libre du disque. Son disque se choisit
+dans **Paramètres → Général → Emplacement des applications → NAS**, et l'onglet **Utilisateurs** dit qui y a accès.
 
 **Lecteur réseau (le dossier comme un disque, sans rien installer).** Le bouton **Lecteur réseau** de l'onglet
 **Fichiers** donne l'adresse du dossier de l'application, par exemple `https://panel.monsite.fr/dav/mon-bot-1a2b/`, à
@@ -681,10 +738,12 @@ AstraPanel a deux grades :
 | | Administrateur | Utilisateur |
 | --- | :---: | :---: |
 | Voir le tableau de bord et les graphiques | ✔ | ✔ |
-| Créer une application | ✔ | ✔ |
+| Créer une application | ✔ | selon ses permissions (types, nombre) |
+| Créer un NAS | ✔ | |
 | Voir une application, la démarrer / l'arrêter, console, fichiers, variables, déploiement | toutes | les siennes (voir ci-dessous) |
 | Donner ou retirer l'accès à une application (onglet **Utilisateurs**) | toutes | celles qu'il a créées |
-| Supprimer une application | ✔ | |
+| Supprimer une application | ✔ | les siennes, si ses permissions le permettent |
+| Page Statistiques (machine) | ✔ | si ses permissions le permettent |
 | Explorateur de stockage | ✔ | |
 | Paramètres : général, utilisateurs, mises à jour, tunnel Cloudflare, gestion de PORT, hardware, journal | ✔ | |
 | Gérer son compte : pseudo, photo de profil, mot de passe, autres appareils, apparence | ✔ | ✔ |
@@ -716,11 +775,26 @@ d'arrivée et le nombre de vos applications :
   fichiers restent sombres dans les deux thèmes, pour la lisibilité du code.
 
 Les administrateurs gèrent les comptes dans **Paramètres → Utilisateurs** : **Ajouter un utilisateur** (avec son
-grade), changer le grade d'un compte avec la liste déroulante, changer son pseudo (icône @), définir un nouveau mot
-de passe (icône clé) ou supprimer un compte. Il reste toujours au moins un administrateur.
+grade), changer le grade d'un compte avec la liste déroulante, ses **permissions** (icône bouclier), changer son
+pseudo (icône @), définir un nouveau mot de passe (icône clé) ou supprimer un compte. Il reste toujours au moins un
+administrateur.
+
+**Permissions d'un compte** (icône bouclier, comptes « Utilisateur ») :
+
+- **Peut créer** : les types d'applications qu'il peut créer (Bot Discord, Site Node.js, Site statique, Serveur
+  Minecraft, Serveur FiveM) ; un NAS ne se crée que par un administrateur ;
+- **Applications au maximum** et **Serveurs de jeu au maximum** (0 : sans limite), parmi celles qu'il a créées ;
+- **Mémoire par serveur** : la mémoire maximale qu'il peut donner à un serveur Minecraft (0 : sans limite) ;
+- **Accès SFTP et lecteur réseau**, **Statistiques de la machine** (la page Statistiques) et **Supprimer ses
+  applications**.
+
+Par défaut, un compte peut tout créer, sans limite, comme avant les permissions.
 
 **Qui voit quelle application ?** Chaque application a un onglet **Utilisateurs** : la liste des comptes qui peuvent la
-voir et tout faire dessus (console, fichiers, variables, déploiement…).
+voir. Le bouton **Droits** d'un membre (créateur et administrateurs) règle ce qu'il peut faire, droit par droit :
+**Voir la console**, **Démarrer et arrêter**, **Gérer les fichiers** (aussi par SFTP et lecteur réseau), **Gérer les
+variables**, **Déployer**, **Modifier les paramètres** et **Voir les statistiques**. Un nouveau membre les a tous ;
+chaque changement est enregistré aussitôt, et les onglets qu'il n'a pas le droit d'utiliser lui sont masqués.
 
 - Celui qui **crée** l'application est inscrit en tête de liste, avec un cadenas : il ne peut pas en être retiré.
 - Le créateur et les administrateurs ajoutent d'autres comptes avec **Donner l'accès**, et les retirent avec
