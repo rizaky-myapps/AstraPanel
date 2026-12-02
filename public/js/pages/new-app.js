@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { isAdmin, refreshApps, state } from '../state.js';
 import { openOverlay, stepsAt } from '../overlay.js';
-import { $, html, icon, pageHero, routingWarnings, setHTML, tip, toast, toggle } from '../ui.js';
+import { $, formatBytes, html, icon, pageHero, routingWarnings, setHTML, tip, toast, toggle } from '../ui.js';
 import { fillVersions, limitPortField, mcFieldsHTML, readMcFields } from '../minecraft-ui.js';
 import { fivemFieldsHTML, fivemInfo, readFivemFields } from '../fivem-ui.js';
 import { domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
@@ -20,6 +20,9 @@ const GAMES = [
 ];
 // types que ce compte peut créer (Paramètres → Utilisateurs) ; NAS : administrateurs seulement
 const allowedTypes = () => state.user?.perms?.createTypes || ['bot', 'node', 'static', 'minecraft', 'fivem'];
+// nom de domaine obligatoire pour ce compte (Paramètres → Utilisateurs → Permissions)
+const mustDomain = () => Boolean(state.user?.perms?.requireDomain);
+const domainNote = () => html`<span class="faint">(${mustDomain() ? 'obligatoire' : 'optionnel'})</span>`;
 const canCreate = (id) => (id === 'nas' ? isAdmin() : id === 'game' ? GAMES.some((g) => allowedTypes().includes(g.id)) : allowedTypes().includes(id));
 
 const defaultStart = (type) => (type === 'static' ? '' : 'npm start');
@@ -36,6 +39,7 @@ export function renderNewApp(view) {
     type: types[0]?.id || 'bot',
     game: GAMES.find((g) => allowedTypes().includes(g.id))?.id || 'minecraft',
     fivem: { mode: 'txadmin', build: 'recommended', licenseKey: '', hostname: '', maxClients: 48 },
+    quotaGb: '',
     startCommand: defaultStart('bot'),
     startTouched: false,
     installCommand: 'npm install',
@@ -52,6 +56,17 @@ export function renderNewApp(view) {
   };
   let machine = null; // mémoire et cœurs de la machine, connus après le premier chargement des versions
   let fivem = null; // FiveM disponible sur cette machine (processeur x86-64) ?
+  let nasSpace = null; // NAS : place libre du disque où il sera créé
+  const loadNasSpace = () => {
+    if (f.type !== 'nas' || nasSpace) return;
+    api
+      .get('/nas/space')
+      .then((r) => {
+        nasSpace = r;
+        if (f.type === 'nas') render();
+      })
+      .catch(() => {});
+  };
   fivemInfo()
     .then((i) => {
       fivem = i;
@@ -142,8 +157,8 @@ export function renderNewApp(view) {
                       <input id="mc-port" type="number" name="port" value="${f.port}" placeholder="Automatique (30120)" min="1024" max="65535" />
                     </div>
                     <div class="field full">
-                      <label>Nom de domaine <span class="faint">(optionnel)</span> ${tip('Adresse que les joueurs tapent dans FiveM (F8 → connect), par exemple rp.mondomaine.fr : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box.')}</label>
-                      ${domainPickerHTML(f.domains, { placeholder: 'rp', max: 1 })}
+                      <label>Nom de domaine ${domainNote()} ${tip('Adresse que les joueurs tapent dans FiveM (F8 → connect), par exemple rp.mondomaine.fr : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box.')}</label>
+                      ${domainPickerHTML(f.domains, { placeholder: 'rp', max: 1, kind: 'dns' })}
                     </div>
                     <div class="full new-app-toggles">
                       <label class="check">${toggle('autoRestart', f.autoRestart)}<span>Redémarrage automatique ${tip('Relance le serveur s’il plante.')}</span></label>
@@ -151,7 +166,17 @@ export function renderNewApp(view) {
                     </div>
                     <div class="full error-text"></div>`
                 : ''}
-              ${isNas ? html`<div class="full error-text"></div>` : ''}
+              ${isNas
+                ? html`<div class="field">
+                      <label for="nas-quota">Taille maximale ${tip('Place maximale du NAS, fixée à la création : elle ne pourra plus être changée. Les envois qui la dépasseraient sont refusés (onglet Fichiers, SFTP, lecteur réseau). Supprimer le NAS supprime aussi toutes ses données.')}</label>
+                      <div class="input-unit"><input id="nas-quota" type="number" name="quotaGb" value="${f.quotaGb}" min="1" step="1" ${nasSpace?.free ? html`max="${Math.floor(nasSpace.free / 1024 ** 3)}"` : ''} placeholder="${nasSpace?.free ? `1 à ${Math.floor(nasSpace.free / 1024 ** 3)}` : ''}" required /><span>Go</span></div>
+                    </div>
+                    <div class="field">
+                      <label>Disque</label>
+                      <div class="nas-space">${nasSpace?.free ? html`<b>${formatBytes(nasSpace.free)}</b> libres sur ${formatBytes(nasSpace.total)}` : html`<span class="spinner sm"></span>`}</div>
+                    </div>
+                    <div class="full error-text"></div>`
+                : ''}
               ${isMc
                 ? html`${mcFieldsHTML(f.mc, machine)}
                     <div class="field">
@@ -159,8 +184,8 @@ export function renderNewApp(view) {
                       <input id="mc-port" type="number" name="port" value="${f.port}" placeholder="Automatique (25565)" min="1024" max="65535" />
                     </div>
                     <div class="field full">
-                      <label>Nom de domaine <span class="faint">(optionnel)</span> ${tip('Adresse que les joueurs tapent dans Minecraft, par exemple mc.mondomaine.fr : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box, tenu à jour si elle change (Paramètres → Tunnel Cloudflare, mode « Géré depuis le panel »). Le port du serveur doit aussi être ouvert dans votre box (Paramètres → Gestion de PORT).')}</label>
-                      ${domainPickerHTML(f.domains, { placeholder: 'mc' })}
+                      <label>Nom de domaine ${domainNote()} ${tip('Adresse que les joueurs tapent dans Minecraft, par exemple mc.mondomaine.fr : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box, tenu à jour si elle change (Paramètres → Tunnel Cloudflare, mode « Géré depuis le panel »). Le port du serveur doit aussi être ouvert dans votre box (Paramètres → Gestion de PORT).')}</label>
+                      ${domainPickerHTML(f.domains, { placeholder: 'mc', kind: 'dns' })}
                     </div>
                     <div class="full new-app-toggles">
                       <label class="check">${toggle('autoRestart', f.autoRestart)}<span>Redémarrage automatique ${tip('Relance le serveur s’il plante.')}</span></label>
@@ -201,7 +226,7 @@ export function renderNewApp(view) {
                       <input type="number" name="port" value="${f.port}" placeholder="Automatique" min="1024" max="65535" />
                     </div>
                     <div class="field full">
-                      <label>Nom(s) de domaine <span class="faint">(optionnel)</span> ${tip('Publiés en HTTPS par le tunnel Cloudflare (Paramètres → Tunnel Cloudflare) : un sous-domaine, le domaine, puis « + ». Ajoutez-en autant que nécessaire.')}</label>
+                      <label>Nom(s) de domaine ${domainNote()} ${tip('Publiés en HTTPS par le tunnel Cloudflare (Paramètres → Tunnel Cloudflare) : un sous-domaine, le domaine, puis « + ». Ajoutez-en autant que nécessaire.')}</label>
                       ${domainPickerHTML(f.domains, { placeholder: 'www' })}
                     </div>`
                 : ''}
@@ -227,6 +252,7 @@ export function renderNewApp(view) {
 
   // serveur Minecraft : versions disponibles (et mémoire / cœurs de la machine pour les limites)
   const loadVersions = async () => {
+    loadNasSpace();
     if (f.type !== 'game' || f.game !== 'minecraft') return;
     const info = await fillVersions(root, f.mc.flavor);
     if (info && !machine) {
@@ -378,6 +404,10 @@ export function renderNewApp(view) {
         return;
       }
     }
+    if (mustDomain() && f.type !== 'bot' && f.type !== 'nas' && !String(form.querySelector('[name=domains]')?.value || '').trim()) {
+      error.textContent = 'Ajoutez un nom de domaine : il est obligatoire pour votre compte';
+      return;
+    }
     const body = {
       name: f.name,
       type: isGame ? f.game : f.type,
@@ -394,6 +424,12 @@ export function renderNewApp(view) {
     if (f.type === 'nas') {
       delete body.autoRestart;
       delete body.startOnBoot;
+      const gb = Number(form.querySelector('[name=quotaGb]').value);
+      if (!Number.isInteger(gb) || gb < 1) {
+        error.textContent = 'Indiquez la taille maximale du NAS, en Go';
+        return;
+      }
+      body.quotaGb = gb;
     } else if (isMc) {
       Object.assign(body, { mc: { ...f.mc, eula: true }, port: f.port || null, domains: f.domains, start: true });
     } else if (isFx) {

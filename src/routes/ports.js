@@ -27,12 +27,13 @@ export function portRoutes(router, { ports, apps }) {
     admin,
   );
   router.post('/api/ports/rules', async (ctx) => (await ports.addRule(await ctx.json()), full()), admin);
-  // port attitré d'un serveur de jeu ouvert ou fermé dans la box
+  // port d'un serveur de jeu (le sien ou un port attitré) : ouvert, ou fermé de force (l'utilisateur ne peut plus le
+  // rouvrir tant qu'un administrateur ne l'a pas rouvert)
   router.patch(
     '/api/ports/extra',
     async (ctx) => {
       const { appId, port, open } = await ctx.json();
-      apps.setExtraOpen(String(appId || ''), port, open);
+      apps.adminSetPort(String(appId || ''), Number(port), open === true);
       await ports.sync();
       return full();
     },

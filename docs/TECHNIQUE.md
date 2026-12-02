@@ -121,6 +121,27 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   toute attribution. Entrées `kind: 'extra'` de `ports.desired()`, fermées tant que `open` est faux
   (`PATCH /api/ports/extra`) ; description et protocole par `PATCH /api/apps/:id/ports`. Variable
   `ASTRA_EXTRA_PORTS` donnée au serveur.
+  Ouverture par l'utilisateur : `PATCH /api/apps/:id/ports/open` (droit `settings`) ; fermeture forcée par un
+  administrateur : `PATCH /api/ports/extra` met `blocked` (port attitré) ou `app.portBlocked` (port du jeu, plus
+  `settings.ports.skip`) : l'utilisateur reçoit 403 tant qu'un administrateur n'a pas rouvert. Sous-domaine web :
+  `extraPorts[].web` (nom complet) publié comme une route HTTP du tunnel vers `localhost:port` ; FiveM : premier
+  port en `webAuto` (`webHostFor('txadmin', domaine)` → `txadmin-rp.zone`, un seul niveau sous la zone pour le
+  certificat Universal SSL), recalculé quand le domaine change. `domainOwner()` (`src/domains.js`) compte ces noms
+  comme pris.
+- Vérification d'un domaine : `GET /api/domains/check?name=&app=&kind=http|dns&for=` : utilisé dans le panel
+  (`domainOwner`, nom d'application caché si le compte n'y a pas accès), zone absente du compte Cloudflare ou
+  enregistrement DNS existant non créé par le panel (`tunnel.checkDomain`, zones gardées 5 min), deux niveaux de
+  sous-domaine pour une route HTTPS (`deepSubdomain`).
+- Domaine obligatoire : `user.perms.requireDomain` vérifié à la création et sur `PATCH /api/apps/:id` (sites et
+  serveurs de jeu).
+- NAS : `app.quota` (octets) fixé à la création (`quotaGb`, au plus la place libre du disque, `GET /api/nas/space`),
+  jamais modifiable. Place utilisée : `du` gardé 30 s et ajusté à chaque écriture (`usedBytes`, `noteUsage`) ;
+  refus 507 dans les routes de fichiers (envoi limité à la place restante, texte, copie, compression ; extraction
+  retirée si elle dépasse), le lecteur réseau (`Content-Length` puis octets reçus) et le SFTP (croissance des
+  fichiers à chaque `WRITE`).
+- Champs numériques : `public/js/main.js` ramène toute saisie au-dessus de `max` au maximum (et sous `min` en quittant
+  le champ) ; la mémoire d'un serveur Minecraft est bornée par la machine et `perms.maxServerRam`.
+  `/api/minecraft/versions` renvoie toujours la mémoire et les cœurs, même si la liste des versions est injoignable.
 - Permissions (`src/perms.js`) : `user.perms` (`createTypes`, `maxApps`, `maxServers`, `maxServerRam`,
   `remoteFiles`, `systemStats`, `deleteOwn` ; par défaut tout permis, comme avant) et `app.memberPerms[userId]`
   (`console`, `control`, `files`, `env`, `deploy`, `settings`, `stats` ; tout par défaut). `server.js` vérifie le

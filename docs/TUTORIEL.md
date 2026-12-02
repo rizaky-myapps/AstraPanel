@@ -441,7 +441,9 @@ dans la console). Déposez ensuite les **mods** (`.jar`, les mêmes que ceux des
   dans l'interface de votre box (rubrique NAT / redirection de ports).
 - **Avec un nom de domaine** (par exemple `mc.mondomaine.fr`) : dans **Nom de domaine** (à la création ou dans
   l'onglet **Paramètres** du serveur), tapez le **sous-domaine** (`mc`), choisissez le domaine dans le menu s'il y en a
-  plusieurs, puis **+** : le domaine devient une bulle (sa petite croix le retire). Le tunnel Cloudflare ne transporte que le web, pas
+  plusieurs, puis **+** : le domaine devient une bulle (sa petite croix le retire). Pendant la saisie, le panel vérifie
+  le nom : **Disponible**, **Déjà utilisé** par une autre application, le panel ou le SFTP (l'ajout est alors refusé),
+  absent de votre compte Cloudflare, ou déjà présent dans le DNS de Cloudflare (il faudra le remplacer). Le tunnel Cloudflare ne transporte que le web, pas
   Minecraft : le panel crée donc chez Cloudflare un enregistrement `A` **« DNS uniquement »** (nuage gris) vers
   l'adresse IP publique de votre box, plus un enregistrement `SRV` si le port n'est pas 25565 (les joueurs tapent
   alors seulement `mc.mondomaine.fr`, sans le port). Si votre box change d'adresse IP publique, le panel met
@@ -488,7 +490,8 @@ Pour qu'on rejoigne un serveur de jeux depuis Internet, son port doit être **re
    puis **Vérifier** dans le panel.
 
 Le tableau **Ports ouverts** liste les serveurs de jeux (ils y apparaissent tout seuls ; l'interrupteur de la ligne
-ferme un serveur sur Internet) et les ports ajoutés avec **Ajouter** (un nom, TCP, UDP ou les deux, le port public et,
+**ferme de force** un port : il est marqué **Fermé de force**, et l'utilisateur ne peut plus le rouvrir depuis l'onglet
+**Ports** du serveur tant qu'un administrateur ne l'a pas rouvert avec ce même interrupteur) et les ports ajoutés avec **Ajouter** (un nom, TCP, UDP ou les deux, le port public et,
 si besoin, le port de la machine). Chaque ligne indique son état : **Ouvert**, **Conflit** (le port est déjà
 redirigé vers autre chose : **Remplacer** le reprend), **Erreur** (avec l'explication) ou **À créer dans la box**
 (méthode Manuel).
@@ -519,9 +522,12 @@ FiveM fait tourner **FXServer**, le serveur officiel de Cfx.re. Il n'existe que 
 2. **Gestion** :
    - **txAdmin** (recommandé) : l'interface web fournie avec FiveM installe le serveur (recettes ESX, QBCore…),
      gère les joueurs, les sauvegardes et les redémarrages. Au premier démarrage, la console du panel affiche un
-     **code à 4 chiffres** : cliquez sur **txAdmin** en haut de la page du serveur (interface web, sur le réseau
-     local), entrez le code et liez votre compte Cfx.re, puis suivez l'assistant. Le panel impose à txAdmin le
-     **port du jeu** et son **port web** (le premier des ports attitrés) ;
+     **code à 4 chiffres** : cliquez sur **txAdmin** en haut de la page du serveur, entrez le code et liez votre
+     compte Cfx.re, puis suivez l'assistant. Le panel impose à txAdmin le **port du jeu** et son **port web** (le
+     premier des ports attitrés). Dès que le serveur a un nom de domaine (par exemple `rp.mondomaine.fr`),
+     l'interface de txAdmin est publiée en **HTTPS par le tunnel Cloudflare** sur `txadmin-rp.mondomaine.fr`, sans
+     port ouvert ni affiché : c'est l'adresse du bouton **txAdmin** (jamais une adresse locale). Le nom suit le
+     domaine du serveur, et se change dans l'onglet **Ports** (colonne **Sous-domaine web**) ;
    - **server.cfg** : FXServer seul. Le panel prépare `server-data` (ressources de base de Cfx.re) et
      `server-data/server.cfg` ; il tient lui-même les lignes du port, de la clé, du nom et du nombre de joueurs, le
      reste du fichier est à vous (onglet **Fichiers**).
@@ -541,11 +547,20 @@ Chaque serveur de jeu reçoit **15 ports attitrés**, réservés pour lui (plugi
 txAdmin…) : de préférence juste après son port (25566 à 25580 pour un serveur sur 25565), dans la plage de la box
 avec une IPv4 partagée. Aucune autre application ne peut les prendre.
 
-- L'onglet **Ports** du serveur les liste : donnez à chacun une **description** et son **protocole** (TCP, UDP ou
-  les deux), puis **Enregistrer**. Le serveur reçoit leur liste dans la variable `ASTRA_EXTRA_PORTS`.
-- Ils sont **fermés** dans la box tant qu'un administrateur ne les coche pas : **Paramètres → Gestion de PORT**,
-  ligne du serveur, **15 ports attitrés** déplie la liste ; l'interrupteur d'un port l'ouvre (ou le ferme). La
-  colonne **Box** de l'onglet Ports montre leur état.
+- L'onglet **Ports** du serveur les liste avec le port du jeu : donnez à chacun une **description** et son
+  **protocole** (TCP, UDP ou les deux), puis **Enregistrer**. Le serveur reçoit leur liste dans la variable
+  `ASTRA_EXTRA_PORTS`.
+- **Ouvert** : l'interrupteur de chaque port l'ouvre ou le ferme dans la box, sans passer par un administrateur
+  (membres qui ont le droit « Modifier les paramètres »). Les ports attitrés sont fermés au départ. La colonne
+  **Box** montre leur état. Un port **fermé par un admin** (cadenas) ne peut pas être rouvert tant qu'un
+  administrateur ne l'a pas rouvert dans **Paramètres → Gestion de PORT** (ligne du serveur, **15 ports attitrés**
+  déplie la liste).
+- **Sous-domaine web** : pour une page web servie par le serveur (txAdmin, carte du monde, panneau d'un plugin…),
+  écrivez un nom complet, par exemple `carte-mc.mondomaine.fr` : le panel le publie en **HTTPS** par le tunnel
+  Cloudflare vers ce port, sans l'ouvrir dans la box ni afficher de numéro de port. Préférez un **tiret** à un point
+  (`carte-mc` plutôt que `carte.mc`) : le certificat gratuit de Cloudflare ne couvre qu'**un niveau** de
+  sous-domaine (`*.mondomaine.fr`), et un nom à deux niveaux comme `txadmin.rp.mondomaine.fr` serait refusé en HTTPS
+  (sauf avec l'option payante *Advanced Certificate Manager*). Le panel le signale en vérifiant le nom.
 
 ## 10. Gérer les fichiers d'une application
 
@@ -610,9 +625,13 @@ partagée (Free : ports 49152 à 65535), le panel le place tout seul dans cette 
 un port hors de la plage est refusé. Pensez à mettre à jour le port dans les logiciels déjà configurés.
 
 **NAS.** Un administrateur peut créer un **NAS** (**Nouvelle application** → **NAS**) : un dossier de stockage, sans
-programme à lancer, accessible par l'onglet **Fichiers**, le **SFTP** et le **lecteur réseau** (ci-dessous). Il n'a que
-les onglets **Fichiers, Paramètres, Utilisateurs et Statistiques** ; ses statistiques montrent la place occupée et le
-nombre de fichiers (mesurés toutes les heures, gardés 30 jours) et l'espace libre du disque. Son disque se choisit
+programme à lancer, accessible par l'onglet **Fichiers**, le **SFTP** et le **lecteur réseau** (ci-dessous). À la
+création, indiquez sa **taille maximale** en Go (au plus la place libre du disque, affichée à côté) : elle est **fixée
+une fois pour toutes**. Au-delà, les envois sont refusés (« Espace du NAS plein »), que ce soit par l'onglet Fichiers
+(envoi, copie, compression, extraction d'une archive), le SFTP ou le lecteur réseau. **Supprimer le NAS supprime
+toutes ses données.** Il n'a que les onglets **Fichiers, Paramètres, Utilisateurs et Statistiques** ; ses statistiques
+montrent la place occupée, la taille maximale, le remplissage et le nombre de fichiers (mesurés toutes les heures,
+gardés 30 jours). Son disque se choisit
 dans **Paramètres → Général → Emplacement des applications → NAS**, et l'onglet **Utilisateurs** dit qui y a accès.
 
 **Lecteur réseau (le dossier comme un disque, sans rien installer).** Le bouton **Lecteur réseau** de l'onglet
@@ -785,8 +804,9 @@ administrateur.
   Minecraft, Serveur FiveM) ; un NAS ne se crée que par un administrateur ;
 - **Applications au maximum** et **Serveurs de jeu au maximum** (0 : sans limite), parmi celles qu'il a créées ;
 - **Mémoire par serveur** : la mémoire maximale qu'il peut donner à un serveur Minecraft (0 : sans limite) ;
-- **Accès SFTP et lecteur réseau**, **Statistiques de la machine** (la page Statistiques) et **Supprimer ses
-  applications**.
+- **Accès SFTP et lecteur réseau**, **Statistiques de la machine** (la page Statistiques), **Supprimer ses
+  applications** et **Domaine obligatoire** : ses sites et serveurs de jeu doivent avoir un nom de domaine (création
+  refusée sans, et impossible de retirer le dernier).
 
 Par défaut, un compte peut tout créer, sans limite, comme avant les permissions.
 

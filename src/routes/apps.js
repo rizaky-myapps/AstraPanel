@@ -9,6 +9,8 @@ import { RANGE_LIST } from '../metrics.js';
 import { FLAVORS, listVersions, machineCores, machineMemory } from '../apps/minecraft.js';
 import { FIVEM_BUILDS, FIVEM_MODES, fivemSupported } from '../apps/fivem.js';
 import { accountPerms, fieldsPerms } from '../perms.js';
+import { deepSubdomain, domainOwner, normalizeDomains } from '../domains.js';
+import { statfs } from 'node:fs/promises';
 import { publicIp } from '../tunnel.js';
 import { appLocations } from './disks.js';
 
@@ -60,6 +62,10 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
     // variables, dépôt Git ou réglages : chacun son droit
     for (const perm of fieldsPerms(input)) apps.assertPerm(ctx.user, app, perm);
     if (app.type === 'minecraft') apps.assertRam(ctx.user, input.mc?.ramMax);
+    // compte obligé d'utiliser un nom de domaine : il ne peut pas tous les retirer
+    if ('domains' in input && ctx.user.role !== 'admin' && accountPerms(ctx.user).requireDomain && app.type !== 'bot' && app.type !== 'nas' && !normalizeDomains(input.domains).length) {
+      throw new HttpError(400, 'Votre compte doit utiliser un nom de domaine : gardez-en au moins un');
+    }
     const result = await apps.update(ctx.params.id, input);
     return { ...result, app: apps.serialize(apps.get(ctx.params.id), ctx.user) };
   });
@@ -79,17 +85,65 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
   router.get('/api/apps/:id/ports', (ctx) => {
     const app = apps.get(ctx.params.id);
     const routes = ports?.state?.routes || [];
+    const statusOf = (key) => routes.find((r) => r.key === key)?.status || null;
     return {
       port: app.port,
-      extraPorts: (app.extraPorts || []).map((x) => ({ ...x, status: routes.find((r) => r.key === `extra:${app.id}:${x.port}`)?.status || null })),
+      // port du jeu : ouvert sauf s'il est fermé (par l'utilisateur, ou de force par un administrateur)
+      main: { port: app.port, open: !ports?.settings.skip.includes(app.id), blocked: Boolean(app.portBlocked), status: statusOf(`app:${app.id}`) },
+      extraPorts: (app.extraPorts || []).map((x) => ({ ...x, blocked: Boolean(x.blocked), status: statusOf(`extra:${app.id}:${x.port}`) })),
+      domain: app.domains?.[0] || '',
       range: ports?.range() || null,
       boxManaged: Boolean(ports?.settings.enabled),
     };
   });
   router.patch('/api/apps/:id/ports', async (ctx) => {
     const { ports: list } = await ctx.json();
-    return { app: apps.updateExtraPorts(ctx.params.id, list) };
+    return apps.updateExtraPorts(ctx.params.id, list);
   });
+  // ouvrir / fermer un port dans la box, sans administrateur (sauf port fermé de force par un administrateur)
+  router.patch('/api/apps/:id/ports/open', async (ctx) => {
+    const { port, open } = await ctx.json();
+    apps.setPortOpen(ctx.params.id, Number(port), open === true);
+    await ports?.sync().catch(() => {});
+    return { ok: true };
+  });
+
+  // Disponibilité d'un nom de domaine (sélecteur de domaine) : déjà utilisé dans le panel, absent du compte
+  // Cloudflare, enregistrement DNS existant ; kind=http : publié par le tunnel (HTTPS, un seul niveau de sous-domaine
+  // couvert par le certificat gratuit)
+  router.get('/api/domains/check', async (ctx) => {
+    let name;
+    try {
+      [name] = normalizeDomains(ctx.query.get('name') || '');
+    } catch (err) {
+      return { status: 'invalid', message: err.message };
+    }
+    if (!name) return { status: 'invalid', message: 'Nom de domaine vide' };
+    const appId = ctx.query.get('app') || null;
+    const owner = domainOwner(store, name, appId, { exceptSftp: ctx.query.get('for') === 'sftp' });
+    if (owner && !(ctx.query.get('for') === 'panel' && owner.kind === 'panel')) {
+      // le nom d'une application n'est donné qu'à ceux qui y ont accès
+      const visible = owner.app ? apps.canAccess(ctx.user, owner.app) : ctx.user.role === 'admin';
+      return { status: 'taken', message: `Déjà utilisé par ${visible ? owner.label : 'une autre application'}` };
+    }
+    const cf = await tunnel?.checkDomain(name).catch(() => null);
+    if (cf && cf.status !== 'ok') return { status: cf.status, message: cf.message };
+    if (ctx.query.get('kind') !== 'dns' && deepSubdomain(name, cf?.zone || undefined)) {
+      return { status: 'deep', message: 'Deux niveaux de sous-domaine : le certificat HTTPS gratuit de Cloudflare ne couvre qu’un niveau (préférez un tiret, par exemple txadmin-rp au lieu de txadmin.rp)' };
+    }
+    return { status: 'ok', message: cf ? 'Disponible' : 'Disponible dans le panel' };
+  });
+
+  // NAS : place libre du disque où il sera créé (taille maximale à la création)
+  router.get(
+    '/api/nas/space',
+    async () => {
+      const base = apps.baseFor('nas') || config.appsDir;
+      const s = await statfs(base).catch(() => null);
+      return { free: s ? s.bavail * s.bsize : null, total: s ? s.blocks * s.bsize : null };
+    },
+    { admin: true },
+  );
 
   // FiveM : disponible sur cette machine ? (FXServer n'existe que pour x86-64)
   router.get('/api/fivem', () => ({ supported: fivemSupported(), arch: process.arch, modes: FIVEM_MODES, builds: FIVEM_BUILDS }));
@@ -99,8 +153,17 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
   // Serveurs Minecraft : versions disponibles et ressources de la machine (création, réglages)
   router.get('/api/minecraft/versions', async (ctx) => {
     const flavor = ctx.query.get('flavor') || 'paper';
-    const versions = await listVersions(flavor);
-    return { flavor, flavors: FLAVORS, versions: versions.map((v) => v.id), memory: machineMemory(), cores: machineCores() };
+    // liste des versions injoignable (Paper, Mojang, Forge) : la mémoire et les cœurs de la machine restent connus (limites
+    // des champs), la liste propose seulement « Dernière version »
+    let versions = [];
+    let error = null;
+    try {
+      versions = await listVersions(flavor);
+    } catch (err) {
+      if (err.status === 400) throw err;
+      error = err.message;
+    }
+    return { flavor, flavors: FLAVORS, versions: versions.map((v) => v.id), error, memory: machineMemory(), cores: machineCores() };
   });
 
   // Serveurs Minecraft : adresses utiles pour les joueurs (IP publique de la box, IP de la machine sur le réseau
@@ -143,7 +206,7 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
   router.get('/api/apps/:id/storage-stats', async (ctx) => {
     const app = apps.get(ctx.params.id);
     if (app.type !== 'nas') throw new HttpError(400, 'Statistiques de stockage : NAS seulement');
-    return nasStats.query(app);
+    return { ...(await nasStats.query(app)), quota: app.quota || null };
   });
 
   // dossier de l'application déplacé vers un autre disque (base : un des emplacements proposés, null : data/apps)

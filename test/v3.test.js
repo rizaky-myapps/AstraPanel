@@ -153,7 +153,7 @@ test('serveurs de jeux : FiveM, 15 ports attitrés, ouverture dans la box, NAS, 
   // onglet Ports : description et protocole, puis ouverture dans la box (administrateur)
   res = await ctx.request('PATCH', `/api/apps/${mc.id}/ports`, { body: { ports: [{ port: 41002, label: 'Chat vocal', proto: 'both' }] } });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.data.app.extraPorts[1], { port: 41002, label: 'Chat vocal', proto: 'both', open: false });
+  assert.deepEqual(res.data.app.extraPorts[1], { port: 41002, label: 'Chat vocal', proto: 'both', open: false, web: '' });
   assert.equal((await ctx.request('PATCH', `/api/apps/${mc.id}/ports`, { body: { ports: [{ port: 50000, label: 'x' }] } })).status, 400);
   res = await ctx.request('PATCH', '/api/ports/extra', { body: { appId: mc.id, port: 41002, open: true } });
   assert.equal(res.status, 200);
@@ -161,10 +161,11 @@ test('serveurs de jeux : FiveM, 15 ports attitrés, ouverture dans la box, NAS, 
   assert.equal(voice.open, true);
   assert.deepEqual(voice.mappings.map((m) => m.proto), ['tcp', 'udp']);
   assert.equal((await ctx.request('GET', `/api/apps/${mc.id}/ports`)).data.extraPorts[1].label, 'Chat vocal');
-  assert.ok(panel.audit.entries.some((e) => e.label === 'Port attitré ouvert dans la box'));
+  assert.ok(panel.audit.entries.some((e) => e.label === 'Port d’un serveur ouvert (débloqué)'));
 
   // NAS : pas de processus ni de déploiement ; statistiques de stockage
-  res = await ctx.request('POST', '/api/apps', { body: { name: 'Photos', type: 'nas' } });
+  assert.equal((await ctx.request('POST', '/api/apps', { body: { name: 'Photos', type: 'nas' } })).status, 400); // taille maximale obligatoire
+  res = await ctx.request('POST', '/api/apps', { body: { name: 'Photos', type: 'nas', quotaGb: 1 } });
   assert.equal(res.status, 200, JSON.stringify(res.data));
   const nas = res.data.app;
   assert.equal(nas.port, null);
@@ -216,4 +217,187 @@ test('serveurs de jeux : FiveM, 15 ports attitrés, ouverture dans la box, NAS, 
   ctx.setCookie('');
   await ctx.request('POST', '/api/auth/login', { body: { username: 'bob', password: 'motdepasse456' } });
   assert.equal((await ctx.request('DELETE', `/api/apps/${mine.id}`)).status, 200);
+});
+
+test('domaines : sous-domaine web par défaut, deux niveaux, propriétaire', async () => {
+  const { webHostFor, deepSubdomain, domainOwner } = await import('../src/domains.js');
+  assert.equal(webHostFor('txadmin', 'rp.astra.fr'), 'txadmin-rp.astra.fr');
+  assert.equal(webHostFor('txadmin', 'astra.fr'), 'txadmin.astra.fr');
+  assert.equal(webHostFor('txadmin', 'rp.astra.co.uk', 'astra.co.uk'), 'txadmin-rp.astra.co.uk');
+  assert.equal(deepSubdomain('txadmin.rp.astra.fr'), true);
+  assert.equal(deepSubdomain('txadmin-rp.astra.fr'), false);
+  const store = { data: { settings: { panelDomain: 'panel.astra.fr', sftp: { domain: 'sftp.astra.fr' } }, apps: [{ id: 'a', name: 'RP', domains: ['rp.astra.fr'], extraPorts: [{ port: 30121, web: 'txadmin-rp.astra.fr' }] }] } };
+  assert.equal(domainOwner(store, 'txadmin-rp.astra.fr').kind, 'web');
+  assert.equal(domainOwner(store, 'rp.astra.fr', 'a'), null);
+  assert.equal(domainOwner(store, 'panel.astra.fr').kind, 'panel');
+  assert.equal(domainOwner(store, 'libre.astra.fr'), null);
+});
+
+test('SFTP : taille maximale d’un NAS', async () => {
+  const { sftpSession } = await import('../src/sftp/sftp.js');
+  const { Reader, Writer } = await import('../src/sftp/ssh.js');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'astra-sftp-quota-'));
+  try {
+    let left = 10;
+    let added = 0;
+    const replies = [];
+    let buf = Buffer.alloc(0);
+    const session = sftpSession(dir, {
+      send(data) {
+        buf = Buffer.concat([buf, data]);
+        while (buf.length >= 4 && buf.length >= 4 + buf.readUInt32BE(0)) {
+          replies.push(buf.subarray(4, 4 + buf.readUInt32BE(0)));
+          buf = buf.subarray(4 + buf.readUInt32BE(0));
+        }
+      },
+    }, { quota: { left: async () => left, add: (n) => { added += n; left -= n; } } });
+    let id = 0;
+    const call = async (type, fill) => {
+      const w = new Writer().byte(type);
+      if (type !== 1) w.uint32(++id);
+      fill?.(w);
+      const body = w.toBuffer();
+      await session.onData(Buffer.concat([new Writer().uint32(body.length).toBuffer(), body]));
+      const r = new Reader(replies.shift());
+      const t = r.byte();
+      if (t !== 2) r.uint32();
+      return t === 101 ? { status: r.uint32(), message: r.text() } : t === 102 ? { handle: r.text() } : { type: t };
+    };
+    await call(1, (w) => w.uint32(3));
+    const { handle } = await call(3, (w) => w.string('f.bin').uint32(2 | 8 | 16).uint32(0)); // écriture, création, vidage
+    assert.equal((await call(6, (w) => w.string(handle).uint64(0n).string(Buffer.alloc(8, 1)))).status, 0);
+    // réécrire le début ne prend pas de place ; dépasser la place restante est refusé
+    assert.equal((await call(6, (w) => w.string(handle).uint64(0n).string(Buffer.alloc(8, 2)))).status, 0);
+    const over = await call(6, (w) => w.string(handle).uint64(8n).string(Buffer.alloc(5, 3)));
+    assert.equal(over.status, 4);
+    assert.match(over.message, /plein/);
+    assert.equal(added, 8);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('domaine obligatoire, disponibilité, interrupteurs des ports, blocage, sous-domaine web, taille d’un NAS', async (t) => {
+  const ctx = await startTestPanel();
+  t.after(() => ctx.close());
+  await ctx.setupAdmin();
+  const panel = ctx.panel;
+  const adminCookie = ctx.getCookie();
+  let res;
+
+  // disponibilité : libre, pris par une autre application, invalide
+  res = await ctx.request('POST', '/api/apps', { body: { name: 'Blog', type: 'static', source: 'empty', domains: 'blog.astra.fr' } });
+  const blog = res.data.app;
+  assert.equal((await ctx.request('GET', '/api/domains/check?name=libre.astra.fr')).data.status, 'ok');
+  res = await ctx.request('GET', '/api/domains/check?name=blog.astra.fr');
+  assert.equal(res.data.status, 'taken');
+  assert.match(res.data.message, /Blog/);
+  assert.equal((await ctx.request('GET', `/api/domains/check?name=blog.astra.fr&app=${blog.id}`)).data.status, 'ok'); // le sien
+  assert.equal((await ctx.request('GET', '/api/domains/check?name=pas un domaine')).data.status, 'invalid');
+  assert.equal((await ctx.request('GET', '/api/domains/check?name=txadmin.rp.astra.fr&kind=http')).data.status, 'deep');
+  assert.equal((await ctx.request('GET', '/api/domains/check?name=txadmin.rp.astra.fr&kind=dns')).data.status, 'ok');
+
+  // FiveM : txAdmin publié par le tunnel sur un sous-domaine web qui suit le domaine du serveur
+  let fx = null;
+  if (fivemSupported()) {
+    res = await ctx.request('POST', '/api/apps', { body: { name: 'RP', type: 'fivem', port: 43000, domains: 'rp.astra.fr', start: false } });
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    fx = res.data.app;
+    assert.equal(fx.extraPorts[0].web, 'txadmin-rp.astra.fr');
+    let route = panel.tunnel.desiredRoutes().find((r) => r.hostname === 'txadmin-rp.astra.fr');
+    assert.equal(route.service, `http://localhost:${fx.extraPorts[0].port}`);
+    assert.equal(route.kind, 'http');
+    assert.equal((await ctx.request('GET', '/api/domains/check?name=txadmin-rp.astra.fr')).data.status, 'taken');
+    // nouveau domaine : le sous-domaine automatique suit
+    res = await ctx.request('PATCH', `/api/apps/${fx.id}`, { body: { domains: 'ville.astra.fr' } });
+    assert.equal(res.data.app.extraPorts[0].web, 'txadmin-ville.astra.fr');
+    // choisi à la main : gardé ; déjà pris : refusé
+    res = await ctx.request('PATCH', `/api/apps/${fx.id}/ports`, { body: { ports: [{ port: fx.extraPorts[0].port, web: 'admin-rp.astra.fr' }] } });
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    assert.equal(res.data.app.extraPorts[0].web, 'admin-rp.astra.fr');
+    assert.equal((await ctx.request('PATCH', `/api/apps/${fx.id}/ports`, { body: { ports: [{ port: fx.extraPorts[1].port, web: 'blog.astra.fr' }] } })).status, 409);
+    res = await ctx.request('PATCH', `/api/apps/${fx.id}`, { body: { domains: 'rp2.astra.fr' } });
+    assert.equal(res.data.app.extraPorts[0].web, 'admin-rp.astra.fr');
+    route = panel.tunnel.desiredRoutes().find((r) => r.hostname === 'admin-rp.astra.fr');
+    assert.ok(route);
+  }
+
+  // ports : l'utilisateur ouvre et ferme ; un administrateur ferme de force ; l'utilisateur ne peut plus rouvrir
+  res = await ctx.request('POST', '/api/apps', { body: { name: 'Survie', type: 'minecraft', port: 44000, mc: { eula: true }, start: false } });
+  const mc = res.data.app;
+  await ctx.request('POST', '/api/users', { body: { username: 'bob', password: 'motdepasse456', role: 'user' } });
+  const bob = panel.store.data.users.find((u) => u.username === 'bob');
+  await ctx.request('POST', `/api/apps/${mc.id}/members`, { body: { userId: bob.id } });
+  ctx.setCookie('');
+  await ctx.request('POST', '/api/auth/login', { body: { username: 'bob', password: 'motdepasse456' } });
+  const extra = mc.extraPorts[2].port;
+  assert.equal((await ctx.request('PATCH', `/api/apps/${mc.id}/ports/open`, { body: { port: extra, open: true } })).status, 200);
+  assert.equal(panel.ports.desired().find((e) => e.key === `extra:${mc.id}:${extra}`).open, true);
+  assert.equal((await ctx.request('PATCH', `/api/apps/${mc.id}/ports/open`, { body: { port: mc.port, open: false } })).status, 200);
+  assert.equal(panel.ports.desired().find((e) => e.key === `app:${mc.id}`).open, false);
+  assert.equal((await ctx.request('PATCH', `/api/apps/${mc.id}/ports/open`, { body: { port: mc.port, open: true } })).status, 200);
+  ctx.setCookie(adminCookie);
+  assert.equal((await ctx.request('PATCH', '/api/ports/extra', { body: { appId: mc.id, port: extra, open: false } })).status, 200);
+  assert.equal((await ctx.request('PATCH', '/api/ports/extra', { body: { appId: mc.id, port: mc.port, open: false } })).status, 200);
+  const entry = panel.ports.desired().find((e) => e.key === `extra:${mc.id}:${extra}`);
+  assert.equal(entry.open, false);
+  assert.equal(entry.blocked, true);
+  ctx.setCookie('');
+  await ctx.request('POST', '/api/auth/login', { body: { username: 'bob', password: 'motdepasse456' } });
+  for (const port of [extra, mc.port]) {
+    res = await ctx.request('PATCH', `/api/apps/${mc.id}/ports/open`, { body: { port, open: true } });
+    assert.equal(res.status, 403, `port ${port}`);
+    assert.match(res.data.error, /administrateur/);
+  }
+  res = await ctx.request('GET', `/api/apps/${mc.id}/ports`);
+  assert.equal(res.data.main.blocked, true);
+  assert.equal(res.data.extraPorts[2].blocked, true);
+  ctx.setCookie(adminCookie);
+  await ctx.request('PATCH', '/api/ports/extra', { body: { appId: mc.id, port: extra, open: true } });
+  ctx.setCookie('');
+  await ctx.request('POST', '/api/auth/login', { body: { username: 'bob', password: 'motdepasse456' } });
+  assert.equal((await ctx.request('PATCH', `/api/apps/${mc.id}/ports/open`, { body: { port: extra, open: false } })).status, 200);
+  assert.equal((await ctx.request('PATCH', `/api/apps/${mc.id}/ports/open`, { body: { port: extra, open: true } })).status, 200);
+
+  // domaine obligatoire pour bob : création sans domaine refusée, dernier domaine impossible à retirer
+  ctx.setCookie(adminCookie);
+  await ctx.request('PATCH', `/api/users/${bob.id}`, { body: { perms: { requireDomain: true } } });
+  ctx.setCookie('');
+  await ctx.request('POST', '/api/auth/login', { body: { username: 'bob', password: 'motdepasse456' } });
+  res = await ctx.request('POST', '/api/apps', { body: { name: 'Site', type: 'static', source: 'empty' } });
+  assert.equal(res.status, 400);
+  assert.match(res.data.error, /domaine/);
+  assert.equal((await ctx.request('POST', '/api/apps', { body: { name: 'Bot', type: 'bot', source: 'empty' } })).status, 200); // un bot n'a pas de domaine
+  res = await ctx.request('POST', '/api/apps', { body: { name: 'Site', type: 'static', source: 'empty', domains: 'bob.astra.fr' } });
+  assert.equal(res.status, 200);
+  assert.equal((await ctx.request('PATCH', `/api/apps/${res.data.app.id}`, { body: { domains: '' } })).status, 400);
+  // le nom d'une application inaccessible n'est pas révélé
+  assert.match((await ctx.request('GET', '/api/domains/check?name=blog.astra.fr')).data.message, /une autre application/);
+
+  // NAS : taille maximale à la création (dans la place libre), envois refusés au-delà, données supprimées avec lui
+  ctx.setCookie(adminCookie);
+  assert.equal((await ctx.request('POST', '/api/apps', { body: { name: 'Gros', type: 'nas', quotaGb: 10_000_000 } })).status, 400);
+  res = await ctx.request('POST', '/api/apps', { body: { name: 'Coffre', type: 'nas', quotaGb: 1 } });
+  const nas = res.data.app;
+  assert.equal(nas.quota, 1024 ** 3);
+  // non modifiable ensuite
+  await ctx.request('PATCH', `/api/apps/${nas.id}`, { body: { quota: 5, quotaGb: 5, name: 'Coffre' } });
+  assert.equal(panel.store.data.apps.find((a) => a.id === nas.id).quota, 1024 ** 3);
+  // presque plein : il reste 100 octets
+  const app = panel.store.data.apps.find((a) => a.id === nas.id);
+  panel.apps.usage.set(nas.id, { at: Date.now(), bytes: 1024 ** 3 - 100 });
+  res = await ctx.request('POST', `/api/apps/${nas.id}/files/upload?path=&name=gros.bin`, { raw: Buffer.alloc(500), headers: { 'Content-Type': 'application/octet-stream' } });
+  assert.equal(res.status, 507);
+  assert.match(res.data.error, /plein/);
+  res = await ctx.request('POST', `/api/apps/${nas.id}/files/upload?path=&name=petit.bin`, { raw: Buffer.alloc(50), headers: { 'Content-Type': 'application/octet-stream' } });
+  assert.equal(res.status, 200);
+  assert.equal((await ctx.request('PUT', `/api/apps/${nas.id}/files/content`, { body: { path: 'note.txt', content: 'x'.repeat(200) } })).status, 507);
+  // lecteur réseau : même limite
+  const dav = await fetch(`${ctx.base}/dav/${nas.id}/gros-dav.bin`, { method: 'PUT', headers: { Authorization: `Basic ${Buffer.from('admin:motdepasse123').toString('base64')}` }, body: Buffer.alloc(500) });
+  assert.equal(dav.status, 507);
+  assert.equal(panel.apps.quotaLeft(app) instanceof Promise, true);
+  assert.ok((await panel.apps.quotaLeft(app)) <= 50);
+  const dir = app && panel.apps.dir(app);
+  assert.equal((await ctx.request('DELETE', `/api/apps/${nas.id}`)).status, 200);
+  assert.equal((await import('node:fs')).existsSync(dir), false);
 });

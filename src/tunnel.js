@@ -354,7 +354,46 @@ export class Tunnel {
       out.push(...list.map((z) => ({ id: z.id, name: z.name, status: z.status })));
       if (list.length < 50) break;
     }
+    // gardées pour savoir à quelle zone appartient un nom (sous-domaines web, vérification d'un domaine)
+    if (accountId === this.settings.api.accountId) this.zoneCache = { at: Date.now(), list: out };
     return out;
+  }
+
+  // Zones du compte (gardées 5 minutes) ; [] sans compte Cloudflare relié
+  async cachedZones() {
+    const { mode, api } = this.settings;
+    if (mode !== 'api' || !api.apiToken || !api.accountId) return [];
+    if (this.zoneCache && Date.now() - this.zoneCache.at < 5 * 60_000) return this.zoneCache.list;
+    try {
+      return await this.zones(api.accountId);
+    } catch {
+      return this.zoneCache?.list || [];
+    }
+  }
+
+  // Zone d'un nom d'hôte d'après les zones déjà connues (sans appel à Cloudflare), sinon les deux derniers éléments
+  zoneName(hostname) {
+    return this.zoneOf(this.zoneCache?.list || [], hostname)?.name || hostname.split('.').slice(-2).join('.');
+  }
+
+  // Ce domaine peut-il être publié ? Zone du compte, enregistrement DNS qui existe déjà (pas créé par le panel).
+  // null : pas de compte Cloudflare relié (rien à vérifier chez Cloudflare).
+  async checkDomain(hostname) {
+    const { mode, api } = this.settings;
+    if (mode !== 'api' || !api.apiToken || !api.accountId) return null;
+    const zones = await this.cachedZones();
+    const zone = this.zoneOf(zones, hostname);
+    if (!zone) return { status: 'no-zone', zone: null, message: 'Domaine absent de votre compte Cloudflare : ajoutez-le d’abord à Cloudflare' };
+    try {
+      const records = await this.api('GET', `/zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}&per_page=50`);
+      const others = records.filter((r) => ['A', 'AAAA', 'CNAME'].includes(r.type) && r.comment !== DNS_COMMENT);
+      if (others.length) {
+        return { status: 'conflict', zone: zone.name, message: `Un enregistrement DNS existe déjà chez Cloudflare (${others.map((r) => `${r.type} ${r.content}`).join(', ')}) : il faudra le remplacer` };
+      }
+    } catch {
+      // lecture du DNS impossible : on ne bloque pas
+    }
+    return { status: 'ok', zone: zone.name };
   }
 
   // Crée le tunnel (ou réutilise celui qui porte ce nom) puis récupère son jeton.
@@ -408,6 +447,9 @@ export class Tunnel {
     if (settings.panelDomain) add(settings.panelDomain, this.config.port, 'Panel AstraPanel');
     // serveurs de jeux : domaine « DNS uniquement » vers la box (Minecraft : + SRV si le port n'est pas 25565)
     for (const app of apps) if (app.port) for (const d of app.domains || []) add(d, app.port, app.name, app.type === 'minecraft' || app.type === 'fivem' ? app.type : 'http');
+    // ports attitrés des serveurs de jeux publiés sur un sous-domaine web (txAdmin…) : HTTPS par le tunnel, sans port
+    // ouvert dans la box
+    for (const app of apps) for (const x of app.extraPorts || []) if (x.web) add(x.web, x.port, `${app.name} · ${x.label || `port ${x.port}`}`);
     // SFTP du panel : comme un serveur de jeux, son domaine pointe directement sur la box (le tunnel ne le transporte pas)
     if (settings.sftp?.enabled && settings.sftp.domain) add(settings.sftp.domain, settings.sftp.port, 'SFTP du panel', 'sftp');
     return routes;

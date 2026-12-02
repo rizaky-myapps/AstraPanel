@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, rm, stat, statfs } from 'node:fs/promises';
 import { HttpError } from '../http/util.js';
-import { assertDomainsFree, normalizeDomains } from '../domains.js';
+import { assertDomainsFree, domainOwner, guessZone, normalizeDomains, webHostFor } from '../domains.js';
 import { LogBuffer, stripAnsi } from './logs.js';
 import { REFUSED_ALREADY_RUNNING, REFUSED_FROM_APP } from '../instance.js';
 import { FLAVORS, MC_DEFAULTS, MC_PORT, cleanMinecraft, download, ensureJava, forgeLaunch, javaBin, launchCommand, resolveServer, serverReady, setServerPort, writeEula } from './minecraft.js';
@@ -39,6 +39,8 @@ export const isGame = (type) => GAME_TYPES.includes(type);
 // application sans processus : un NAS n'est qu'un dossier (fichiers, SFTP, lecteur réseau)
 export const hasProcess = (type) => type !== 'nas';
 export const EXTRA_PORTS = 15;
+const GB = 1024 ** 3;
+const fmtGb = (bytes) => `${(bytes / GB).toFixed(bytes >= 10 * GB ? 0 : 1).replace('.', ',')} Go`;
 const EXTRA_PROTOS = ['tcp', 'udp', 'both'];
 const SOURCES = ['empty', 'template', 'git', 'archive'];
 const TASKS = { deploy: 'Déploiement', install: 'Installation des dépendances', build: 'Build' };
@@ -155,6 +157,9 @@ export class AppManager {
     this.dataMounts = async () => (await listMounts().catch(() => [])).map((m) => m.mount).filter((m) => dataMountRoots().some((r) => m.startsWith(r)));
     // ports joignables depuis Internet ([début, fin], IPv4 partagée) ou null : tous (voir nat/index.js)
     this.publicPortRange = () => null;
+    // zone Cloudflare d'un nom d'hôte (sous-domaines web des ports) : renseignée par le tunnel
+    this.zoneName = (hostname) => guessZone(hostname);
+    this.usage = new Map(); // NAS : place utilisée { at, bytes } (mesurée avec du, ajustée à chaque écriture)
     this.config = config;
     this.runtime = new Map();
     this.logs = new Map();
@@ -600,43 +605,145 @@ export class AppManager {
     for (const first of starts) {
       if (await blockFree(first)) {
         const defaults = app.type === 'fivem' ? ['txAdmin (interface web)'] : [];
-        return Array.from({ length: EXTRA_PORTS }, (_, i) => ({ port: first + i, label: defaults[i] || '', proto: 'tcp', open: false }));
+        // FiveM : txAdmin publié sur un sous-domaine web (txadmin-rp.mondomaine.fr) qui suit le domaine du serveur
+        return Array.from({ length: EXTRA_PORTS }, (_, i) => ({ port: first + i, label: defaults[i] || '', proto: 'tcp', open: false, web: '', ...(app.type === 'fivem' && i === 0 ? { webAuto: true } : {}) }));
       }
     }
     throw new HttpError(409, `Pas de bloc de ${EXTRA_PORTS} ports libres${range ? ` entre ${range[0]} et ${range[1]}` : ''} pour ce serveur`);
   }
 
-  // Description et protocole des ports attitrés (onglet Ports du serveur). L'ouverture dans la box se règle dans
-  // Paramètres → Gestion de PORT (setExtraOpen).
-  updateExtraPorts(id, list) {
+  // Sous-domaine web automatique (FiveM : txAdmin) : suit le domaine du serveur ; vide sans domaine, ou s'il est pris
+  refreshAutoWeb(app) {
+    for (const x of app.extraPorts || []) {
+      if (!x.webAuto) continue;
+      const domain = app.domains?.[0];
+      const host = domain ? webHostFor('txadmin', domain, this.zoneName(domain)) : '';
+      x.web = host && !domainOwner(this.store, host, app.id) && !app.domains.includes(host) ? host : '';
+    }
+  }
+
+  // Description, protocole et sous-domaine web des ports attitrés (onglet Ports du serveur)
+  async updateExtraPorts(id, list) {
     const app = this.get(id);
     if (!isGame(app.type) || !app.extraPorts) throw new HttpError(400, 'Seuls les serveurs de jeu ont des ports attitrés');
     if (!Array.isArray(list)) throw new HttpError(400, 'Liste de ports invalide');
+    const before = JSON.stringify(app.extraPorts.map((x) => x.web || ''));
+    const next = structuredClone(app.extraPorts);
     for (const item of list) {
-      const x = app.extraPorts.find((e) => e.port === Number(item?.port));
+      const x = next.find((e) => e.port === Number(item?.port));
       if (!x) throw new HttpError(400, `Le port ${item?.port} n’est pas attitré à ce serveur`);
       if ('label' in item) x.label = str(item.label, 60, 'description');
       if ('proto' in item) {
         if (!EXTRA_PROTOS.includes(item.proto)) throw new HttpError(400, 'Protocole inconnu (TCP, UDP ou les deux)');
         x.proto = item.proto;
       }
+      // sous-domaine web : publié en HTTPS par le tunnel Cloudflare vers ce port (txAdmin, carte web…)
+      if ('web' in item) {
+        const [web = ''] = normalizeDomains(item.web || '');
+        if (web.startsWith('*.')) throw new HttpError(400, 'Sous-domaine invalide');
+        if (web) {
+          const owner = domainOwner(this.store, web, app.id);
+          if (owner) throw new HttpError(409, `Le domaine ${web} est déjà utilisé par ${owner.label}`);
+          if (app.domains.includes(web)) throw new HttpError(409, `${web} est le domaine du jeu : choisissez un autre sous-domaine`);
+          if (next.some((e) => e !== x && e.web === web)) throw new HttpError(409, `${web} est déjà donné à un autre port`);
+        }
+        if (web !== x.web) x.webAuto = false;
+        x.web = web;
+      }
+    }
+    app.extraPorts = next;
+    this.store.save();
+    this.onPortsChange();
+    const routing = JSON.stringify(next.map((x) => x.web || '')) !== before ? await this.publish() : {};
+    return { app: this.serialize(app), ...routing };
+  }
+
+  // Port du jeu ou port attitré : ouvert ou fermé dans la box par l'utilisateur, sauf s'il a été fermé de force par un
+  // administrateur (Paramètres → Gestion de PORT), jusqu'à ce qu'un administrateur le rouvre.
+  setPortOpen(id, port, open) {
+    const app = this.get(id);
+    if (!isGame(app.type)) throw new HttpError(400, 'Seuls les serveurs de jeu ont des ports à ouvrir');
+    const s = this.store.data.settings.ports;
+    if (Number(port) === app.port) {
+      if (open && app.portBlocked) throw new HttpError(403, `Le port ${port} a été fermé par un administrateur : lui seul peut le rouvrir`);
+      s.skip = open ? s.skip.filter((x) => x !== app.id) : [...new Set([...s.skip, app.id])];
+    } else {
+      const x = app.extraPorts?.find((e) => e.port === Number(port));
+      if (!x) throw new HttpError(404, `Le port ${port} n’est pas attitré à « ${app.name} »`);
+      if (open && x.blocked) throw new HttpError(403, `Le port ${port} a été fermé par un administrateur : lui seul peut le rouvrir`);
+      x.open = open === true;
     }
     this.store.save();
     this.onPortsChange();
-    return this.serialize(app);
   }
 
-  setExtraOpen(id, port, open) {
+  // Administrateur : ouvrir (et débloquer) ou fermer de force (bloqué pour l'utilisateur)
+  adminSetPort(id, port, open) {
     const app = this.get(id);
-    const x = app.extraPorts?.find((e) => e.port === Number(port));
-    if (!x) throw new HttpError(404, `Le port ${port} n’est pas attitré à « ${app.name} »`);
-    x.open = open === true;
+    const s = this.store.data.settings.ports;
+    if (Number(port) === app.port) {
+      app.portBlocked = !open;
+      s.skip = open ? s.skip.filter((x) => x !== app.id) : [...new Set([...s.skip, app.id])];
+    } else {
+      const x = app.extraPorts?.find((e) => e.port === Number(port));
+      if (!x) throw new HttpError(404, `Le port ${port} n’est pas attitré à « ${app.name} »`);
+      x.open = open === true;
+      x.blocked = !open;
+    }
     this.store.save();
+  }
+
+  // ---- NAS : taille maximale ----------------------------------------------------------------------------
+  async cleanQuota(gb, base) {
+    const n = Number(gb);
+    if (!Number.isInteger(n) || n < 1) throw new HttpError(400, 'Taille maximale du NAS : un nombre entier de Go (1 au minimum)');
+    const disk = await statfs(base).catch(() => null);
+    const free = disk ? disk.bavail * disk.bsize : Infinity;
+    if (n * GB > free) throw new HttpError(400, `Pas assez de place sur le disque : ${fmtGb(free)} libres`);
+    return n * GB;
+  }
+
+  // Place utilisée par le dossier (du, gardée 30 s, ajustée à chaque écriture)
+  async usedBytes(app, { fresh = false } = {}) {
+    const hit = this.usage.get(app.id);
+    if (hit && !fresh && Date.now() - hit.at < 30_000) return hit.bytes;
+    const bytes = await new Promise((resolve) => {
+      execFile('du', ['-s', '-B1', this.dir(app)], { timeout: 120_000 }, (err, stdout) => resolve(err ? hit?.bytes || 0 : Number(String(stdout).split(/\s+/)[0]) || 0));
+    });
+    this.usage.set(app.id, { at: Date.now(), bytes });
+    return bytes;
+  }
+
+  noteUsage(app, delta) {
+    const hit = this.usage.get(app.id);
+    if (hit) hit.bytes = Math.max(0, hit.bytes + delta);
+  }
+
+  // Place encore libre dans un NAS (Infinity sans taille maximale)
+  async quotaLeft(app) {
+    if (!app?.quota) return Infinity;
+    return Math.max(0, app.quota - (await this.usedBytes(app)));
+  }
+
+  quotaError(app) {
+    return new HttpError(507, `Espace du NAS plein : ${fmtGb(app.quota)} au maximum`);
+  }
+
+  // Écriture de « bytes » octets permise ?
+  async assertQuota(app, bytes) {
+    if (!app?.quota) return;
+    if (bytes > (await this.quotaLeft(app))) throw this.quotaError(app);
   }
 
   // Serveurs créés avant les ports attitrés : leurs 15 ports sont réservés au démarrage du panel
   async ensureExtraPorts() {
     for (const app of this.apps) {
+      // FiveM créé en 1.6.0 : txAdmin (premier port attitré) passe sur un sous-domaine web automatique
+      if (app.type === 'fivem' && app.extraPorts?.[0] && app.extraPorts[0].web === undefined) {
+        app.extraPorts[0].webAuto = true;
+        this.refreshAutoWeb(app);
+        this.store.save();
+      }
       if (!isGame(app.type) || !app.port || app.extraPorts?.length) continue;
       try {
         app.extraPorts = await this.allocateExtraPorts(app);
@@ -734,8 +841,17 @@ export class AppManager {
     if (source === 'git' && !app.git) throw new HttpError(400, 'L’URL du dépôt Git est obligatoire');
     if (mc && !app.mc.eula) throw new HttpError(400, 'Acceptez le CLUF de Minecraft pour créer un serveur');
     if (type === 'fivem' && app.fivem.mode === 'direct' && !app.fivem.licenseKey) throw new HttpError(400, 'Clé de licence obligatoire sans txAdmin : créez-la sur portal.cfx.re (Server Registration Keys)');
+    // compte obligé d'utiliser un nom de domaine (Paramètres → Utilisateurs → Permissions)
+    if (user && user.role !== 'admin' && accountPerms(user).requireDomain && needsDomain(type) && !app.domains.length) {
+      throw new HttpError(400, 'Votre compte doit utiliser un nom de domaine : ajoutez-en un');
+    }
     if (needsPort(type) && !app.port) app.port = game ? await this.allocateMinecraftPort(null, type === 'fivem' ? FIVEM_PORT : MC_PORT) : await this.allocatePort();
-    if (game) app.extraPorts = await this.allocateExtraPorts(app);
+    if (game) {
+      app.extraPorts = await this.allocateExtraPorts(app);
+      this.refreshAutoWeb(app);
+    }
+    // NAS : taille maximale, fixée une fois pour toutes (dans la place libre du disque)
+    if (nas) app.quota = await this.cleanQuota(input.quotaGb, this.baseFor('nas') || this.config.appsDir);
     // emplacement choisi pour ce type d'application (un disque de données), sinon data/apps
     const base = this.baseFor(type);
     if (base) {
@@ -769,7 +885,9 @@ export class AppManager {
     const copy = structuredClone(app);
     this.applyFields(copy, input);
     if (needsPort(copy.type) && !copy.port) copy.port = isGame(copy.type) ? await this.allocateMinecraftPort(copy.id, copy.type === 'fivem' ? FIVEM_PORT : MC_PORT) : await this.allocatePort(copy.id);
-    const routingChanged = JSON.stringify([app.domains, app.port]) !== JSON.stringify([copy.domains, copy.port]);
+    if (JSON.stringify(app.domains) !== JSON.stringify(copy.domains)) this.refreshAutoWeb(copy);
+    const webOf = (a) => (a.extraPorts || []).map((x) => x.web || '');
+    const routingChanged = JSON.stringify([app.domains, app.port, webOf(app)]) !== JSON.stringify([copy.domains, copy.port, webOf(copy)]);
     const serverChanged =
       (copy.type === 'minecraft' && (copy.mc.flavor !== app.mc?.flavor || copy.mc.version !== app.mc?.version)) ||
       (copy.type === 'fivem' && (copy.fivem.build !== app.fivem?.build || copy.fivem.mode !== app.fivem?.mode));

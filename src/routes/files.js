@@ -74,6 +74,13 @@ export function fileRoutes(router, { apps, config }) {
   // disque de l'application absent : refusé (rien n'est écrit à la place du disque, sur la carte SD)
   const appDir = (ctx) => apps.readyDir(apps.get(ctx.params.id));
   const base = '/api/apps/:id/files';
+  // NAS : taille maximale (rien ne s'écrit au-delà) ; size : place que l'écriture va prendre
+  const quota = (ctx, size) => apps.assertQuota(apps.get(ctx.params.id), size);
+  const sizeOf = async (ctx, rels) => {
+    let total = 0;
+    for (const rel of rels || []) total += (await statPath(appDir(ctx), rel).catch(() => ({ size: 0 }))).size;
+    return total;
+  };
 
   router.get(base, (ctx) => listDir(appDir(ctx), q(ctx, 'path')));
 
@@ -81,6 +88,7 @@ export function fileRoutes(router, { apps, config }) {
   router.get(`${base}/content`, (ctx) => readTextFile(appDir(ctx), q(ctx, 'path'), config.limits.editableFile));
   router.put(`${base}/content`, async (ctx) => {
     const { path: rel, content } = await ctx.json(config.limits.editableFile * 4);
+    await quota(ctx, Buffer.byteLength(String(content ?? '')));
     await writeTextFile(appDir(ctx), rel, content);
   });
 
@@ -98,6 +106,7 @@ export function fileRoutes(router, { apps, config }) {
   });
   router.post(`${base}/copy`, async (ctx) => {
     const { paths, dest } = await ctx.json();
+    await quota(ctx, await sizeOf(ctx, Array.isArray(paths) ? paths : []));
     return { names: await transferPaths(appDir(ctx), paths, dest ?? '', 'copy') };
   });
   router.post(`${base}/delete`, async (ctx) => {
@@ -108,18 +117,43 @@ export function fileRoutes(router, { apps, config }) {
 
   router.post(`${base}/compress`, async (ctx) => {
     const { dir, names, archive } = await ctx.json();
+    // l'archive ne pèse jamais plus que ce qu'elle contient
+    await quota(ctx, await sizeOf(ctx, (Array.isArray(names) ? names : []).map((n) => (dir ? `${dir}/${n}` : n))));
     return { name: await compressPaths(appDir(ctx), dir ?? '', names, archive) };
   });
   router.post(`${base}/extract`, async (ctx) => {
     const { path: rel } = await ctx.json();
-    return { name: await extractArchive(appDir(ctx), rel) };
+    const app = apps.get(ctx.params.id);
+    const name = await extractArchive(appDir(ctx), rel);
+    // NAS : extraction plus grosse que la place restante → retirée
+    if (app.quota) {
+      const parent = path.posix.dirname(rel || '');
+      const out = parent && parent !== '.' ? `${parent}/${name}` : name;
+      if ((await apps.usedBytes(app, { fresh: true })) > app.quota) {
+        await removePath(appDir(ctx), out).catch(() => {});
+        apps.usage.delete(app.id);
+        throw apps.quotaError(app);
+      }
+    }
+    return { name };
   });
 
   router.post(`${base}/upload`, async (ctx) => {
+    const app = apps.get(ctx.params.id);
     const target = await uploadTarget(appDir(ctx), q(ctx, 'path'), q(ctx, 'name'));
     const part = `${target}.astra-upload`;
-    await receiveToFile(ctx.req, part, config.limits.upload);
+    // NAS : l'envoi ne peut pas dépasser la place restante
+    const left = await apps.quotaLeft(app);
+    if (Number(ctx.req.headers['content-length']) > left) throw apps.quotaError(app);
+    let size;
+    try {
+      size = await receiveToFile(ctx.req, part, Math.min(config.limits.upload, left));
+    } catch (err) {
+      if (err.status === 413 && left < config.limits.upload) throw apps.quotaError(app);
+      throw err;
+    }
     await rename(part, target);
+    apps.noteUsage(app, size);
   });
 
   router.get(`${base}/download`, async (ctx) => {

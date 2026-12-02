@@ -58,6 +58,8 @@ export function createPanel(cfg = config) {
   const ports = new PortManager({ store, config: cfg, apps });
   apps.onPortsChange = () => ports.schedule();
   apps.publicPortRange = () => ports.range();
+  // zone Cloudflare d'un domaine (sous-domaines web des ports de serveurs de jeux)
+  apps.zoneName = (hostname) => tunnel.zoneName(hostname);
   // disque d'applications débranché puis rebranché : remonté au même endroit par le service root
   const disks = diskJobs(cfg);
   apps.onStorageMissing = (root) => disks.remount(root).catch(() => {});

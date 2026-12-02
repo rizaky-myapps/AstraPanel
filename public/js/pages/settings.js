@@ -563,6 +563,7 @@ async function usersTab(el, page) {
             <label class="check">${toggle('remoteFiles', p.remoteFiles, { sm: true })}<span>Accès SFTP et lecteur réseau ${tip('Se connecter aux fichiers de ses applications depuis un ordinateur (SFTP, lecteur réseau).')}</span></label>
             <label class="check">${toggle('systemStats', p.systemStats, { sm: true })}<span>Statistiques de la machine ${tip('Voir la page Statistiques (processeur, mémoire, réseau de la machine).')}</span></label>
             <label class="check">${toggle('deleteOwn', p.deleteOwn, { sm: true })}<span>Supprimer ses applications ${tip('Supprimer les applications qu’il a créées (sinon : administrateurs seulement).')}</span></label>
+            <label class="check">${toggle('requireDomain', p.requireDomain, { sm: true })}<span>Domaine obligatoire ${tip('Ses sites et serveurs de jeu doivent avoir un nom de domaine : impossible de les créer sans, ou de retirer le dernier.')}</span></label>
           </div>
           <div class="error-text"></div>`,
         onConfirm: (values, form) =>
@@ -575,6 +576,7 @@ async function usersTab(el, page) {
               remoteFiles: form.remoteFiles.checked,
               systemStats: form.systemStats.checked,
               deleteOwn: form.deleteOwn.checked,
+              requireDomain: form.requireDomain.checked,
             },
           }),
       });
@@ -1411,7 +1413,7 @@ async function generalTab(el, page) {
             <div class="field"><label for="sftp-host">Adresse sur le réseau local ${tip('Adresse de la machine pour le SFTP depuis votre réseau (maison, bureau). Vide : son adresse IP sur le réseau local.')}</label><input type="text" id="sftp-host" name="host" class="mono" value="${sftp.host}" placeholder="${sftp.lanIp || '192.168.1.20'}" spellcheck="false" /></div>
             <div class="field full">
               <label>Nom de domaine (Internet) <span class="faint">(optionnel)</span> ${tip('Pour se connecter de partout, pas seulement depuis votre réseau : par exemple sftp.mondomaine.fr. Comme pour un serveur de jeux, le domaine pointe sur l’adresse IP publique de votre box (« DNS uniquement », créé et tenu à jour par le panel si le tunnel Cloudflare est géré depuis le panel), et le port est ouvert dans la box (Paramètres → Gestion de PORT).')}</label>
-              ${domainPickerHTML(sftp.domain, { placeholder: 'sftp', max: 1 })}
+              ${domainPickerHTML(sftp.domain, { placeholder: 'sftp', max: 1, kind: 'dns', forWhat: 'sftp' })}
             </div>
           </div>
           ${sftp.domain ? sftpRemote(sftp) : ''}
@@ -1634,6 +1636,8 @@ async function portsTab(el, page) {
     if (!routes.length) {
       return html`<tr><td colspan="6" class="muted">Aucun port à ouvrir ${tip('Les serveurs de jeux apparaissent ici tout seuls. Pour un autre programme de cette machine, cliquez sur « Ajouter ».')}</td></tr>`;
     }
+    // port fermé de force par un administrateur : l'utilisateur ne peut pas le rouvrir
+    const forcedBadge = html`<span class="badge plain">${icon('lock')} Fermé de force</span> ${tip('Fermé par un administrateur : l’utilisateur ne peut pas le rouvrir depuis l’onglet Ports du serveur. Rouvrez-le avec l’interrupteur.')}`;
     // ports attitrés d'un serveur : repliés sous sa ligne, fermés tant qu'ils ne sont pas cochés
     const extrasOf = (appId) => routes.filter((x) => x.kind === 'extra' && x.appId === appId);
     const extraRow = (r) => {
@@ -1644,8 +1648,8 @@ async function portsTab(el, page) {
         <td class="hide-sm">${PROTO_LABEL[r.proto] || r.proto}</td>
         <td><b>${r.port}</b></td>
         <td class="hide-sm">${data.sync.lanIp ? html`<code>${data.sync.lanIp}:${r.lanPort}</code>` : r.lanPort}</td>
-        <td><span class="badge ${cls}">${label}</span>${r.message && r.open && r.message !== data.sync.error ? html`<div class="hint">${r.message}</div>` : ''}</td>
-        <td class="port-actions"><span title="${r.open ? 'Fermer sur Internet' : 'Ouvrir sur Internet'}">${toggle(`extra-${r.appId}-${port}`, r.open, { sm: true, label: `Ouvrir le port ${r.port} sur Internet` })}</span></td>
+        <td>${r.blocked ? forcedBadge : html`<span class="badge ${cls}">${label}</span>`}${r.message && r.open && r.message !== data.sync.error ? html`<div class="hint">${r.message}</div>` : ''}</td>
+        <td class="port-actions"><span title="${r.open ? 'Fermer de force (l’utilisateur ne pourra plus le rouvrir)' : 'Ouvrir sur Internet'}">${toggle(`extra-${r.appId}-${port}`, r.open, { sm: true, label: `Ouvrir le port ${r.port} sur Internet` })}</span></td>
       </tr>`;
     };
     return routes.filter((r) => r.kind !== 'extra').map((r) => {
@@ -1668,14 +1672,16 @@ async function portsTab(el, page) {
         <td><b>${r.port}</b></td>
         <td class="hide-sm">${data.sync.lanIp ? html`<code>${data.sync.lanIp}:${r.lanPort}</code>` : r.lanPort}</td>
         <td>
-          <span class="badge ${cls}">${label}</span>
+          ${r.blocked ? forcedBadge : html`<span class="badge ${cls}">${label}</span>`}
           ${r.message && r.message !== data.sync.error ? html`<div class="hint">${r.message}</div>` : ''}
           ${r.status === 'conflict' ? html`<button class="btn btn-sm port-replace" data-replace="${r.key}" title="Remplacer la redirection existante par celle du panel">${icon('refresh')} Remplacer</button>` : ''}
           ${r.outOfRange && game ? html`<button class="btn btn-sm port-replace" data-move="${r.appId}" title="Donner au serveur un port libre de la plage ouverte par la box">${icon('refresh')} Port disponible</button>` : ''}
         </td>
         <td class="port-actions">
-          ${game || sftpRow
-            ? html`<span title="${r.open ? 'Fermer sur Internet' : 'Ouvrir sur Internet'}">${toggle(`open-${sftpRow ? 'sftp' : r.appId}`, r.open, { sm: true, label: `Ouvrir ${r.label} sur Internet` })}</span>`
+          ${game
+            ? html`<span title="${r.open ? 'Fermer de force (l’utilisateur ne pourra plus le rouvrir)' : 'Ouvrir sur Internet'}">${toggle(`extra-${r.appId}-${r.port}`, r.open, { sm: true, label: `Ouvrir ${r.label} sur Internet` })}</span>`
+            : sftpRow
+            ? html`<span title="${r.open ? 'Fermer sur Internet' : 'Ouvrir sur Internet'}">${toggle('open-sftp', r.open, { sm: true, label: `Ouvrir ${r.label} sur Internet` })}</span>`
             : html`<button class="btn btn-ghost btn-sm btn-icon" data-del-rule="${r.ruleId}" title="Retirer cette redirection" aria-label="Retirer ${r.label}">${icon('trash')}</button>`}
         </td>
       </tr>${extrasHTML}`;

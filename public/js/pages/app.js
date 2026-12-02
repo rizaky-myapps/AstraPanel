@@ -183,7 +183,8 @@ function renderHeader(el, app) {
   // liens vers le site : pas pour un serveur de jeu (son domaine se copie, il ne s'ouvre pas dans le navigateur)
   const siteDomains = isGame(app.type) ? [] : app.domains;
   // FiveM avec txAdmin : son interface web, sur le premier port attitré (réseau local)
-  const txAdmin = app.type === 'fivem' && app.fivem?.mode === 'txadmin' && app.extraPorts?.[0] ? `http://${typeof machineIp === 'string' && !byIp ? machineIp : location.hostname}:${app.extraPorts[0].port}` : '';
+  // txAdmin : son sous-domaine web (HTTPS par le tunnel Cloudflare, sans port visible), jamais une adresse locale
+  const txAdmin = app.type === 'fivem' && app.fivem?.mode === 'txadmin' && app.extraPorts?.[0]?.web ? `https://${app.extraPorts[0].web}` : '';
   const control = can(app, 'control') && app.type !== 'nas';
 
   setHTML(
@@ -196,7 +197,7 @@ function renderHeader(el, app) {
       meta: pills,
       cls: 'app-hero',
       actions: html`${mcAddress
-          ? html`<div class="row app-links"><button class="btn btn-glass btn-sm" data-copy-address="${mcAddress}" title="${app.type === 'fivem' ? 'Adresse à saisir dans FiveM (F8 → connect)' : 'Adresse à saisir dans Minecraft (Multijoueur → Ajouter un serveur)'}">${icon('copy')} ${mcAddress}</button>${txAdmin ? html`<a class="btn btn-glass btn-sm" href="${txAdmin}" target="_blank" rel="noopener" title="Interface web txAdmin (sur le réseau local)">${icon('external')} txAdmin</a>` : ''}</div>`
+          ? html`<div class="row app-links"><button class="btn btn-glass btn-sm" data-copy-address="${mcAddress}" title="${app.type === 'fivem' ? 'Adresse à saisir dans FiveM (F8 → connect)' : 'Adresse à saisir dans Minecraft (Multijoueur → Ajouter un serveur)'}">${icon('copy')} ${mcAddress}</button>${txAdmin ? html`<a class="btn btn-glass btn-sm" href="${txAdmin}" target="_blank" rel="noopener" title="Interface web txAdmin : ${txAdmin.slice(8)}">${icon('external')} txAdmin</a>` : ''}</div>`
           : ''}${siteDomains.length || url
           ? html`<div class="row app-links">
               ${siteDomains.map((d) => html`<a class="btn btn-glass btn-sm" href="${domainUrl(d)}" target="_blank" rel="noopener">${icon('globe')} ${d}</a>`)}
@@ -805,7 +806,7 @@ function otherSettings(el, page, app) {
                 </div>
                 <div class="field full">
                   <label>Nom(s) de domaine ${tip('Publiés en HTTPS par le tunnel Cloudflare (Paramètres → Tunnel Cloudflare) : un sous-domaine, le domaine, puis « + ». La croix d’une bulle retire le domaine. Cliquez ensuite sur Enregistrer.')}</label>
-                  ${domainPickerHTML(app.domains, { placeholder: 'www' })}
+                  ${domainPickerHTML(app.domains, { placeholder: 'www', app: app.id })}
                 </div>`
             : ''}
           <div class="full">
@@ -881,7 +882,7 @@ async function minecraftSettings(el, page, app) {
             </div>
             <div class="field full">
               <label>Nom de domaine ${tip('Adresse que les joueurs tapent dans Minecraft : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box (plus un enregistrement SRV si le port n’est pas 25565), et le tient à jour si elle change.')}</label>
-              ${domainPickerHTML(app.domains, { placeholder: 'mc' })}
+              ${domainPickerHTML(app.domains, { placeholder: 'mc', app: app.id, kind: 'dns' })}
             </div>
             <div class="full" id="mc-domain-guide"></div>
             <div class="full">
@@ -1004,7 +1005,7 @@ function fivemSettings(el, page, app) {
           </div>
           <div class="field full">
             <label>Nom de domaine ${tip('Adresse que les joueurs tapent dans FiveM (F8 → connect) : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box, tenu à jour si elle change.')}</label>
-            ${domainPickerHTML(app.domains, { placeholder: 'rp', max: 1 })}
+            ${domainPickerHTML(app.domains, { placeholder: 'rp', max: 1, app: app.id, kind: 'dns' })}
           </div>
           <div class="full">
             <label class="check">${toggle('autoRestart', app.autoRestart)}<span>Redémarrage automatique en cas de plantage ${tip('Relance le serveur s’il s’arrête de façon inattendue.')}</span></label>
@@ -1065,6 +1066,7 @@ function nasSettings(el, page, app) {
         <div class="card-header"><h2>${icon('sliders')} Configuration ${tip(html`Dossier sur la machine : <code>${app.dir}</code>`)}</h2></div>
         <div class="card-body form-grid">
           <div class="field full"><label>Nom</label><input type="text" name="name" value="${app.name}" maxlength="60" /></div>
+          <div class="field"><label>Taille maximale ${tip('Fixée à la création du NAS : elle ne peut pas être changée.')}</label><div class="nas-space"><b>${app.quota ? formatBytes(app.quota) : 'sans limite'}</b> ${icon('lock')}</div></div>
         </div>
         <div class="card-foot"><button class="btn btn-primary" type="submit">${icon('save')} Enregistrer</button></div>
       </form>
@@ -1082,66 +1084,125 @@ function nasSettings(el, page, app) {
   wireDelete(el, app);
 }
 
-// ---- Ports attitrés d'un serveur de jeu -----------------------------------------------------
-// 15 ports réservés au serveur (plugins, voix, RCON, txAdmin…) : une description et un protocole pour chacun. Ils ne
-// sont ouverts dans la box que si un administrateur les coche dans Paramètres → Gestion de PORT.
+// ---- Ports d'un serveur de jeu ---------------------------------------------------------------
+// Le port du jeu et 15 ports attitrés (plugins, voix, RCON, txAdmin…) : description, protocole, sous-domaine web
+// (publié en HTTPS par le tunnel Cloudflare, sans port visible) et interrupteur d'ouverture dans la box. Un port fermé de
+// force par un administrateur (Paramètres → Gestion de PORT) reste fermé jusqu'à ce qu'il le rouvre.
 const PROTO_LABELS = { tcp: 'TCP', udp: 'UDP', both: 'TCP + UDP' };
 async function portsTab(el, page, app) {
-  const data = await api.get(`/apps/${app.id}/ports`);
+  let data = await api.get(`/apps/${app.id}/ports`);
   if (!page.active) return;
   const editable = can(app, 'settings');
-  const BOX = { ok: ['st-running', 'Ouvert'], closed: ['', 'Fermé'], manual: ['st-restarting', 'À ouvrir à la main'], off: ['', 'Fermé'], error: ['st-crashed', 'Erreur'], conflict: ['st-crashed', 'Conflit'] };
+  const BOX = { ok: ['st-running', 'Ouvert'], manual: ['st-restarting', 'À ouvrir à la main'], off: ['', 'Non géré'], error: ['st-crashed', 'Erreur'], conflict: ['st-crashed', 'Conflit'] };
   const boxBadge = (x) => {
-    const [cls, label] = x.open ? BOX[x.status] || ['st-restarting', 'À ouvrir'] : ['', 'Fermé'];
+    if (x.blocked) return html`<span class="badge plain">${icon('lock')} Fermé par un admin</span>`;
+    const [cls, label] = x.open ? BOX[x.status] || ['st-restarting', 'Ouverture…'] : ['', 'Fermé'];
     return html`<span class="badge ${cls}">${label}</span>`;
   };
-  setHTML(
-    el,
-    html`<form class="card" id="ports-form">
-      <div class="card-header">
-        <h2>${icon('router')} Ports attitrés ${tip(html`Ces ${data.extraPorts.length} ports sont réservés à ce serveur : aucune autre application ne les prend. Donnez à chacun une description (plugin, chat vocal, RCON…) et son protocole. Ils restent fermés dans la box tant qu'un administrateur ne les coche pas dans <b>Paramètres → Gestion de PORT</b>. Le serveur reçoit leur liste dans la variable <code>ASTRA_EXTRA_PORTS</code>.`)}</h2>
-        <span class="spacer"></span>
-        ${isAdmin() ? html`<a class="btn btn-ghost btn-sm" href="/settings/ports">${icon('router')} Gestion de PORT</a>` : ''}
-        ${editable ? '' : html`<span class="badge plain">${icon('lock')} Lecture seule</span>`}
-      </div>
-      <div class="fm-scroll">
-        <table class="table compact ports-extra">
-          <thead><tr><th>Port</th><th>Protocole</th><th>Description</th><th>Box</th></tr></thead>
-          <tbody>
-            <tr class="port-main"><td><b>${data.port}</b></td><td>${app.type === 'fivem' ? 'TCP + UDP' : 'TCP'}</td><td class="muted">Port du jeu</td><td class="muted">${icon('router')}</td></tr>
-            ${data.extraPorts.map(
-              (x, i) => html`<tr data-port="${x.port}">
-                <td><b>${x.port}</b></td>
-                <td><select name="proto-${i}" ${editable ? '' : 'disabled'}>${Object.entries(PROTO_LABELS).map(([id, label]) => html`<option value="${id}" ${id === x.proto ? 'selected' : ''}>${label}</option>`)}</select></td>
-                <td><input type="text" name="label-${i}" value="${x.label}" maxlength="60" placeholder="Port ${i + 1}" ${editable ? '' : 'disabled'} /></td>
-                <td>${boxBadge(x)}</td>
-              </tr>`,
-            )}
-          </tbody>
-        </table>
-      </div>
-      ${editable ? html`<div class="card-foot"><button class="btn btn-primary" type="submit">${icon('save')} Enregistrer</button></div>` : ''}
-    </form>`,
-  );
-  $('#ports-form', el).addEventListener('submit', (e) => {
-    e.preventDefault();
-    const form = e.target;
-    const list = data.extraPorts.map((x, i) => ({ port: x.port, label: form[`label-${i}`].value, proto: form[`proto-${i}`].value }));
-    withBusy($('[type=submit]', form), async () => {
-      await api.patch(`/apps/${app.id}/ports`, { ports: list });
-      toast('Ports enregistrés');
-      await refreshApps();
+  const switchFor = (x) =>
+    html`<span title="${x.blocked ? 'Fermé de force par un administrateur : lui seul peut le rouvrir' : x.open ? 'Fermer dans la box' : 'Ouvrir dans la box'}">${toggle(`open-${x.port}`, x.open && !x.blocked, { sm: true, disabled: !editable || x.blocked, label: `Ouvrir le port ${x.port} dans la box` })}</span>`;
+  const draw = () =>
+    setHTML(
+      el,
+      html`<form class="card" id="ports-form">
+        <div class="card-header">
+          <h2>${icon('router')} Ports ${tip(html`Le port du jeu et ${data.extraPorts.length} ports réservés à ce serveur : aucune autre application ne les prend. Donnez à chacun une description (plugin, chat vocal, RCON…) et son protocole, puis ouvrez dans la box ceux qui doivent être joignables depuis Internet avec leur interrupteur. Un administrateur peut fermer un port de force : il reste alors fermé jusqu'à ce qu'il le rouvre.<br /><br /><b>Sous-domaine web</b> : pour une page web (txAdmin, carte du monde…), le port est publié en HTTPS par le tunnel Cloudflare sur ce nom, sans ouvrir de port ni l'afficher. Le serveur reçoit la liste des ports dans la variable <code>ASTRA_EXTRA_PORTS</code>.`)}</h2>
+          <span class="spacer"></span>
+          ${isAdmin() ? html`<a class="btn btn-ghost btn-sm" href="/settings/ports">${icon('router')} Gestion de PORT</a>` : ''}
+          ${editable ? '' : html`<span class="badge plain">${icon('lock')} Lecture seule</span>`}
+        </div>
+        ${data.boxManaged ? '' : html`<div class="alert info port-alert">${icon('info')}<div>L'ouverture automatique des ports est désactivée${isAdmin() ? html` (<a href="/settings/ports">Gestion de PORT</a>)` : ''} : les ports à ouvrir se créent à la main dans la box.</div></div>`}
+        <div class="fm-scroll">
+          <table class="table compact ports-extra">
+            <thead><tr><th>Port</th><th>Protocole</th><th>Description</th><th>Sous-domaine web</th><th>Box</th><th>Ouvert</th></tr></thead>
+            <tbody>
+              <tr class="port-main" data-port="${data.main.port}">
+                <td><b>${data.main.port}</b></td>
+                <td>${app.type === 'fivem' ? 'TCP + UDP' : 'TCP'}</td>
+                <td class="muted">Port du jeu</td>
+                <td class="muted mono">${data.domain || '—'}</td>
+                <td class="box-cell">${boxBadge(data.main)}</td>
+                <td>${switchFor(data.main)}</td>
+              </tr>
+              ${data.extraPorts.map(
+                (x, i) => html`<tr data-port="${x.port}">
+                  <td><b>${x.port}</b></td>
+                  <td><select name="proto-${i}" ${editable ? '' : 'disabled'}>${Object.entries(PROTO_LABELS).map(([id, label]) => html`<option value="${id}" ${id === x.proto ? 'selected' : ''}>${label}</option>`)}</select></td>
+                  <td><input type="text" name="label-${i}" value="${x.label}" maxlength="60" placeholder="Port ${i + 1}" ${editable ? '' : 'disabled'} /></td>
+                  <td>
+                    <input type="text" name="web-${i}" class="mono" value="${x.web || ''}" placeholder="${data.domain ? `nom-${data.domain.split('.')[0]}.${data.domain.split('.').slice(1).join('.')}` : 'aucun'}" spellcheck="false" autocomplete="off" ${editable ? '' : 'disabled'} />
+                    <div class="domain-check" data-web-check hidden></div>
+                    ${x.web ? html`<a class="hint web-link" href="https://${x.web}" target="_blank" rel="noopener">${icon('external')} Ouvrir</a>` : ''}
+                  </td>
+                  <td class="box-cell">${boxBadge(x)}</td>
+                  <td>${switchFor(x)}</td>
+                </tr>`,
+              )}
+            </tbody>
+          </table>
+        </div>
+        ${editable ? html`<div class="card-foot"><button class="btn btn-primary" type="submit">${icon('save')} Enregistrer</button></div>` : ''}
+      </form>`,
+    );
+  draw();
+
+  // interrupteur : enregistré tout de suite
+  el.addEventListener('change', (e) => {
+    const m = /^open-(\d+)$/.exec(e.target.name || '');
+    if (!m) return;
+    const input = e.target;
+    withBusy(input, async () => {
+      try {
+        await api.patch(`/apps/${app.id}/ports/open`, { port: Number(m[1]), open: input.checked });
+        toast(input.checked ? `Port ${m[1]} ouvert` : `Port ${m[1]} fermé`);
+      } catch (err) {
+        input.checked = !input.checked;
+        throw err;
+      }
+      data = await api.get(`/apps/${app.id}/ports`);
+      if (page.active) draw();
     });
   });
-  // la colonne « Box » se met à jour quand la synchronisation avec la box a lieu
+  // sous-domaine web : disponibilité vérifiée en quittant le champ
+  el.addEventListener('focusout', async (e) => {
+    const input = e.target.closest('input[name^="web-"]');
+    if (!input) return;
+    const box = input.parentElement.querySelector('[data-web-check]');
+    const name = input.value.trim().toLowerCase();
+    if (!name) {
+      box.hidden = true;
+      return;
+    }
+    const r = await api.get(`/domains/check?${new URLSearchParams({ name, app: app.id, kind: 'http' })}`).catch(() => null);
+    if (!r || !page.active) return;
+    const cls = r.status === 'ok' ? 'ok' : r.status === 'taken' || r.status === 'invalid' ? 'err' : 'warn';
+    box.hidden = false;
+    box.className = `domain-check ${cls}`;
+    setHTML(box, html`${icon(cls === 'ok' ? 'check' : cls === 'err' ? 'x' : 'alert')}<span>${r.message}</span>`);
+  });
+  el.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const list = data.extraPorts.map((x, i) => ({ port: x.port, label: form[`label-${i}`].value, proto: form[`proto-${i}`].value, web: form[`web-${i}`].value.trim() }));
+    withBusy($('[type=submit]', form), async () => {
+      const result = await api.patch(`/apps/${app.id}/ports`, { ports: list });
+      if (routingWarnings(result)) toast('Ports enregistrés');
+      data = await api.get(`/apps/${app.id}/ports`);
+      await refreshApps();
+      if (page.active) draw();
+    });
+  });
+  // la colonne « Box » suit la synchronisation avec la box
   const timer = setInterval(async () => {
     const next = await api.get(`/apps/${app.id}/ports`).catch(() => null);
     if (!next || !page.active) return;
-    for (const x of next.extraPorts) {
-      const cell = el.querySelector(`tr[data-port="${x.port}"] td:last-child`);
+    data = { ...data, main: next.main, extraPorts: data.extraPorts.map((x) => ({ ...x, ...pick(next.extraPorts.find((n) => n.port === x.port)) })) };
+    for (const x of [next.main, ...next.extraPorts]) {
+      const cell = el.querySelector(`tr[data-port="${x.port}"] .box-cell`);
       if (cell) setHTML(cell, boxBadge(x));
     }
   }, 10_000);
+  const pick = (n) => (n ? { status: n.status, open: n.open, blocked: n.blocked } : {});
   page.onCleanup(() => clearInterval(timer));
 }
 
@@ -1159,8 +1220,12 @@ async function nasStatsTab(el, page, app) {
         ${data.error ? html`<div class="alert err">${icon('alert')}<div>${data.error}</div></div>` : ''}
         <div class="grid stats app-stats">
           ${tile('folder', 'Place occupée', data.size !== null && data.size !== undefined ? formatBytes(data.size) : '—', data.files !== null && data.files !== undefined ? `${data.files.toLocaleString('fr-FR')} fichier${data.files > 1 ? 's' : ''}` : 'calcul en cours…')}
-          ${tile('disk', 'Espace libre', disk ? formatBytes(disk.free) : '—', disk ? `sur ${formatBytes(disk.total)}` : '')}
-          ${tile('activity', 'Disque utilisé', disk ? formatPercent((1 - disk.free / disk.total) * 100) : '—', disk?.mount ? disk.mount : '')}
+          ${data.quota
+            ? tile('disk', 'Taille maximale', formatBytes(data.quota), data.size !== null && data.size !== undefined ? `${formatBytes(Math.max(0, data.quota - data.size))} encore libres` : '')
+            : tile('disk', 'Espace libre', disk ? formatBytes(disk.free) : '—', disk ? `sur ${formatBytes(disk.total)}` : '')}
+          ${data.quota
+            ? tile('activity', 'NAS rempli à', data.size !== null && data.size !== undefined ? formatPercent((data.size / data.quota) * 100) : '—', disk ? `disque : ${formatBytes(disk.free)} libres` : '')
+            : tile('activity', 'Disque utilisé', disk ? formatPercent((1 - disk.free / disk.total) * 100) : '—', disk?.mount ? disk.mount : '')}
           ${tile('clock', 'Mesuré', data.at ? formatDate(data.at) : '—', '')}
         </div>
         <div class="section-title"><h2>Place occupée ${tip('Taille du dossier du NAS, mesurée toutes les heures. Conservé 30 jours.')}</h2></div>
@@ -1176,7 +1241,7 @@ async function nasStatsTab(el, page, app) {
       start,
       end,
       step: 3600_000,
-      domain: [0, Math.max(1, ...values) * 1.15],
+      domain: [0, data.quota || Math.max(1, ...values) * 1.15],
       format: (v) => formatBytes(v),
       label: `Place occupée par ${app.name}`,
     });
@@ -1213,7 +1278,7 @@ function wireDelete(el, app) {
       title: `Supprimer « ${app.name} » ?`,
       danger: true,
       confirmLabel: 'Supprimer définitivement',
-      body: html`<p>Tous les fichiers de l'application seront effacés. Cette action est irréversible.</p>
+      body: html`<p>${app.type === 'nas' ? 'Toutes les données du NAS seront supprimées définitivement.' : 'Tous les fichiers de l’application seront effacés.'} Cette action est irréversible.</p>
         <div class="field"><label>Tapez <b>${app.name}</b> pour confirmer</label><input type="text" name="confirm" autocomplete="off" /></div>`,
       onConfirm: async (values) => {
         if (values.confirm !== app.name) throw new Error('Le nom ne correspond pas');

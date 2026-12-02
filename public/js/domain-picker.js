@@ -20,10 +20,12 @@ function loadRoots() {
 
 const list = (value) => (Array.isArray(value) ? value : String(value || '').split(/[\s,]+/)).map((d) => d.trim().toLowerCase()).filter(Boolean);
 
-// max : nombre de domaines possibles (1 pour le SFTP) ; une fois atteint, la ligne d'ajout disparaît
-export function domainPickerHTML(value, { placeholder = 'sous-domaine', max = MAX } = {}) {
+// max : nombre de domaines possibles (1 pour le SFTP) ; une fois atteint, la ligne d'ajout disparaît.
+// Vérification de disponibilité pendant la saisie : app (l'application modifiée, ses propres domaines sont libres),
+// kind (« http » : publié par le tunnel en HTTPS ; « dns » : serveur de jeu ou SFTP, vers la box), forWhat (« sftp »).
+export function domainPickerHTML(value, { placeholder = 'sous-domaine', max = MAX, app = '', kind = 'http', forWhat = '' } = {}) {
   const domains = list(value);
-  return html`<div class="domain-picker" data-placeholder="${placeholder}" data-max="${max}">
+  return html`<div class="domain-picker" data-placeholder="${placeholder}" data-max="${max}" data-app="${app}" data-kind="${kind}" data-for="${forWhat}">
     <input type="hidden" name="domains" value="${domains.join(',')}" />
     <div class="domain-chips">${chipsHTML(domains)}</div>
     <div class="domain-add" ${domains.length >= max ? 'hidden' : ''}>
@@ -32,6 +34,7 @@ export function domainPickerHTML(value, { placeholder = 'sous-domaine', max = MA
       <span class="domain-roots" data-roots><span class="spinner sm"></span></span>
       <button type="button" class="btn btn-sm btn-icon" data-add title="Ajouter ce domaine" aria-label="Ajouter ce domaine">${icon('plus')}</button>
     </div>
+    <div class="domain-check" data-check hidden></div>
     <div class="error-text" data-error></div>
   </div>`;
 }
@@ -79,12 +82,62 @@ export async function mountDomainPicker(box, value = null) {
         : html`<input type="text" class="mono" data-root-text placeholder="mondomaine.fr" aria-label="Domaine" spellcheck="false" autocomplete="off" />`,
   );
 
-  const add = () => {
-    const s = sub.value.trim().toLowerCase().replace(/\.+$/, '');
-    const root = (box.querySelector('[data-root]')?.value || box.querySelector('[data-root-fixed]')?.dataset.rootFixed || box.querySelector('[data-root-text]')?.value || '')
+  const rootValue = () =>
+    (box.querySelector('[data-root]')?.value || box.querySelector('[data-root-fixed]')?.dataset.rootFixed || box.querySelector('[data-root-text]')?.value || '')
       .trim()
       .toLowerCase()
       .replace(/^\.+/, '');
+
+  // Disponibilité du domaine tapé (après une courte pause dans la saisie)
+  const check = box.querySelector('[data-check]');
+  let checkTimer = null;
+  let checked = { name: '', status: null };
+  const CHECK = { ok: ['ok', 'check'], taken: ['err', 'x'], invalid: ['err', 'x'], conflict: ['warn', 'alert'], 'no-zone': ['warn', 'alert'], deep: ['warn', 'alert'] };
+  const showCheck = (status, message) => {
+    if (!status) {
+      check.hidden = true;
+      return;
+    }
+    const [cls, ic] = CHECK[status] || ['warn', 'alert'];
+    check.hidden = false;
+    check.className = `domain-check ${cls}`;
+    setHTML(check, html`${icon(ic)}<span>${message}</span>`);
+  };
+  const runCheck = () => {
+    clearTimeout(checkTimer);
+    const s = sub.value.trim().toLowerCase().replace(/\.+$/, '');
+    const root = rootValue();
+    if (!s || !SUB_RE.test(s) || !ROOT_RE.test(root)) {
+      checked = { name: '', status: null };
+      return showCheck(null);
+    }
+    const name = `${s}.${root}`;
+    if (domains.includes(name)) return showCheck('taken', 'Déjà ajouté');
+    checkTimer = setTimeout(async () => {
+      showCheck('ok', 'Vérification…');
+      check.className = 'domain-check busy';
+      try {
+        const params = new URLSearchParams({ name, app: box.dataset.app || '', kind: box.dataset.kind || 'http', for: box.dataset.for || '' });
+        const r = await api.get(`/domains/check?${params}`);
+        if (`${sub.value.trim().toLowerCase().replace(/\.+$/, '')}.${rootValue()}` !== name) return;
+        checked = { name, status: r.status };
+        showCheck(r.status, `${name} : ${r.message}`);
+      } catch {
+        showCheck(null);
+      }
+    }, 350);
+  };
+  sub.addEventListener('input', runCheck);
+  box.addEventListener('change', (e) => {
+    if (e.target.matches('[data-root]')) runCheck();
+  });
+  box.addEventListener('input', (e) => {
+    if (e.target.matches('[data-root-text]')) runCheck();
+  });
+
+  const add = () => {
+    const s = sub.value.trim().toLowerCase().replace(/\.+$/, '');
+    const root = rootValue();
     error.textContent = '';
     if (!s) return (error.textContent = 'Indiquez un sous-domaine (par exemple : mc, www, api)');
     if (!SUB_RE.test(s)) return (error.textContent = 'Sous-domaine invalide : lettres, chiffres et tirets');
@@ -93,8 +146,12 @@ export async function mountDomainPicker(box, value = null) {
     if (domain.length > 253) return (error.textContent = 'Nom de domaine trop long');
     if (domains.includes(domain)) return (error.textContent = `${domain} est déjà ajouté`);
     if (domains.length >= max) return (error.textContent = max === 1 ? 'Un seul domaine : retirez d’abord celui-ci' : `${max} domaines au maximum`);
+    // déjà utilisé ailleurs dans le panel : refusé tout de suite (les autres avertissements n'empêchent pas l'ajout)
+    if (checked.name === domain && (checked.status === 'taken' || checked.status === 'invalid')) return (error.textContent = check.textContent);
     domains.push(domain);
     sub.value = '';
+    checked = { name: '', status: null };
+    showCheck(null);
     changed();
     if (domains.length < max) sub.focus();
   };

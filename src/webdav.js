@@ -2,8 +2,9 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { chmod, cp, lstat, mkdir, open, readdir, rename, rm, stat, statfs, unlink, utimes } from 'node:fs/promises';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { resolveInside } from './apps/files.js';
+import { resolveInside, statPath } from './apps/files.js';
 import { HttpError, clientIp, readBody } from './http/util.js';
 import { accountPerms } from './perms.js';
 
@@ -329,21 +330,33 @@ export class WebDavService {
   // ---- Écriture --------------------------------------------------------------------------------------
   async put(req, res, user, appId, rel) {
     if (!rel) throw new HttpError(405, 'C’est le dossier de l’application');
-    const { target } = await this.locate(user, appId, rel);
+    const { app, target } = await this.locate(user, appId, rel);
     const parent = path.dirname(target);
     if (!(await stat(parent).catch(() => null))?.isDirectory()) throw new HttpError(409, 'Dossier parent introuvable');
     const before = await lstat(target).catch(() => null);
     if (before?.isDirectory()) throw new HttpError(405, 'C’est un dossier');
     // écrit à côté puis renommé : jamais de fichier à moitié écrit, et jamais à travers un lien symbolique
     const tmp = path.join(parent, `${PART_PREFIX}${crypto.randomBytes(6).toString('hex')}.part`);
+    // NAS : taille maximale (taille annoncée, puis octets reçus) ; le fichier remplacé libère sa place
+    const left = (await this.apps.quotaLeft(app)) + (before?.isFile() ? before.size : 0);
+    const announced = Number(req.headers['content-length']);
+    if (Number.isFinite(announced) && announced > left) throw this.apps.quotaError(app);
+    let received = 0;
+    const guard = new Transform({
+      transform: (chunk, _enc, cb) => {
+        received += chunk.length;
+        cb(received > left ? this.apps.quotaError(app) : null, chunk);
+      },
+    });
     try {
-      await pipeline(req, createWriteStream(tmp, { flags: 'wx', mode: 0o644 }));
+      await pipeline(req, guard, createWriteStream(tmp, { flags: 'wx', mode: 0o644 }));
       if (before?.isFile()) await chmod(tmp, before.mode & 0o777).catch(() => {});
       await rename(tmp, target);
     } catch (err) {
       await unlink(tmp).catch(() => {});
       throw err;
     }
+    this.apps.noteUsage(app, received - (before?.isFile() ? before.size : 0));
     res.writeHead(before ? 204 : 201, before ? {} : { 'Content-Length': 0 });
     res.end();
   }
@@ -388,6 +401,11 @@ export class WebDavService {
     const overwrite = String(req.headers.overwrite || 'T').toUpperCase() !== 'F';
     const existed = await exists(dst.target);
     if (existed && !overwrite) throw new HttpError(412, 'La destination existe déjà');
+    // NAS : une copie (ou un déplacement depuis une autre application) doit tenir dans la place restante
+    if (dst.app.quota && (req.method === 'COPY' || src.app.id !== dst.app.id)) {
+      const size = (await statPath(src.root, path.relative(src.root, src.target)).catch(() => ({ size: 0 }))).size;
+      await this.apps.assertQuota(dst.app, size);
+    }
     if (existed) await rm(dst.target, { recursive: true });
     // liens symboliques copiés tels quels, jamais suivis (rien d'extérieur n'entre dans le dossier)
     const copy = () => cp(src.target, dst.target, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });

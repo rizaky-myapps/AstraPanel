@@ -109,9 +109,11 @@ function fsError(err) {
 
 /**
  * Session SFTP sur un canal SSH. root : dossier de l'application. channel : { send(buffer) }.
+ * quota (NAS) : { left() → octets encore libres, add(octets) } ; les écritures qui agrandissent les fichiers au-delà
+ * sont refusées.
  * Retourne { onData(buffer), onEnd() } pour SshConnection.
  */
-export function sftpSession(root, channel) {
+export function sftpSession(root, channel, { quota = null } = {}) {
   let buf = Buffer.alloc(0);
   let ready = false;
   const handles = new Map();
@@ -169,11 +171,14 @@ export function sftpSession(root, channel) {
         const link = await lstat(p).catch(() => null);
         const target = link?.isSymbolicLink() ? await realpath(p) : p;
         const fh = await open(target, flags | constants.O_NOFOLLOW, a.mode ?? 0o644);
-        if ((await fh.stat()).isDirectory()) {
+        const info = await fh.stat();
+        if (info.isDirectory()) {
           await fh.close();
           throw new SftpError(FX.FAILURE, 'C’est un dossier');
         }
-        return reply(new Writer().byte(T.HANDLE).uint32(id).string(newHandle({ kind: 'file', fh, path: p })));
+        // NAS : place encore libre au moment de l'ouverture en écriture
+        const left = quota && pflags & OPEN.WRITE ? await quota.left() : Infinity;
+        return reply(new Writer().byte(T.HANDLE).uint32(id).string(newHandle({ kind: 'file', fh, path: p, size: info.size, left })));
       }
       case T.READ: {
         const h = handle(r, 'file');
@@ -188,7 +193,17 @@ export function sftpSession(root, channel) {
         const h = handle(r, 'file');
         const offset = Number(r.uint64());
         const data = r.string();
+        // NAS : seul ce qui agrandit le fichier compte ; au-delà de la place libre, refusé
+        const growth = Math.max(0, offset + data.length - (h.size ?? 0));
+        if (quota && growth > h.left) throw new SftpError(FX.FAILURE, 'Espace du NAS plein');
         await h.fh.write(data, 0, data.length, offset);
+        if (growth) {
+          h.size = (h.size ?? 0) + growth;
+          if (quota) {
+            h.left -= growth;
+            quota.add(growth);
+          }
+        }
         return status(id, FX.OK);
       }
       case T.CLOSE: {

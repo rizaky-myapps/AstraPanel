@@ -63,6 +63,7 @@ const ACTIONS = {
   'DELETE /api/apps/:id/members/:userId': (c) => ({ label: 'Accès retiré', detail: c.names.member }),
   'PATCH /api/apps/:id/members/:userId': (c) => ({ label: 'Droits d’un membre modifiés', detail: c.names.member }),
   'PATCH /api/apps/:id/ports': () => ({ label: 'Ports attitrés modifiés' }),
+  'PATCH /api/apps/:id/ports/open': (c) => ({ label: c.body?.open ? 'Port ouvert dans la box' : 'Port fermé dans la box', detail: `port ${c.body?.port}` }),
   'POST /api/apps/:id/webhook': () => ({ label: 'Nouvelle adresse de webhook' }),
   'POST /api/apps/:id/archive': (c) => ({
     label: 'Import d’une archive',
@@ -147,7 +148,7 @@ const ACTIONS = {
       ),
     }),
   'POST /api/ports/sync': (c) => ({ label: 'Synchronisation des ports', detail: c.body?.replace?.length ? 'avec remplacement d’une redirection existante' : null }),
-  'PATCH /api/ports/extra': (c) => ({ label: c.body?.open ? 'Port attitré ouvert dans la box' : 'Port attitré fermé dans la box', detail: `port ${c.body?.port}` }),
+  'PATCH /api/ports/extra': (c) => ({ label: c.body?.open ? 'Port d’un serveur ouvert (débloqué)' : 'Port d’un serveur fermé de force', detail: `port ${c.body?.port}` }),
   'POST /api/ports/rules': (c) => ({ label: 'Redirection de port ajoutée', detail: `${short(c.body?.name, 40)} · ${String(c.body?.proto || 'tcp').toUpperCase()} ${c.body?.port}` }),
   'DELETE /api/ports/rules/:id': () => ({ label: 'Redirection de port retirée' }),
   'POST /api/ports/freebox/authorize': () => ({ label: 'Demande d’autorisation envoyée à la Freebox' }),

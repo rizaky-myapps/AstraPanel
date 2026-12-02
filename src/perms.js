@@ -23,7 +23,7 @@ const ROUTE_PERMS = [
   [/^\/api\/apps\/:id\/(start|stop|restart|kill)$/, () => 'control'],
   [/^\/api\/apps\/:id\/(tasks|archive|webhook)/, () => 'deploy'],
   [/^\/api\/apps\/:id\/(metrics|storage-stats)$/, () => 'stats'],
-  [/^\/api\/apps\/:id\/ports$/, (method) => (method === 'GET' ? null : 'settings')],
+  [/^\/api\/apps\/:id\/ports/, (method) => (method === 'GET' ? null : 'settings')],
 ];
 export function routePerm(method, pattern) {
   for (const [re, perm] of ROUTE_PERMS) if (re.test(pattern)) return perm(method);
@@ -40,7 +40,7 @@ export function fieldsPerms(input = {}) {
 // ---- Droits d'un compte (créer des applications, limites…) ---------------------------------------------
 export const CREATE_TYPES = ['bot', 'node', 'static', 'minecraft', 'fivem'];
 // par défaut, comme avant les permissions : tout créer, sans limite, accès SFTP / lecteur réseau, statistiques
-export const ACCOUNT_DEFAULTS = { createTypes: CREATE_TYPES, maxApps: 0, maxServers: 0, maxServerRam: 0, remoteFiles: true, systemStats: true, deleteOwn: false };
+export const ACCOUNT_DEFAULTS = { createTypes: CREATE_TYPES, maxApps: 0, maxServers: 0, maxServerRam: 0, remoteFiles: true, systemStats: true, deleteOwn: false, requireDomain: false };
 export const ACCOUNT_LABELS = {
   createTypes: 'Types d’applications qu’il peut créer',
   maxApps: 'Nombre maximum d’applications',
@@ -49,10 +49,11 @@ export const ACCOUNT_LABELS = {
   remoteFiles: 'Accès SFTP et lecteur réseau',
   systemStats: 'Voir les statistiques de la machine',
   deleteOwn: 'Supprimer les applications qu’il a créées',
+  requireDomain: 'Nom de domaine obligatoire',
 };
 
 export function accountPerms(user) {
-  if (user?.role === 'admin') return { ...ACCOUNT_DEFAULTS, createTypes: [...CREATE_TYPES, 'nas'], deleteOwn: true };
+  if (user?.role === 'admin') return { ...ACCOUNT_DEFAULTS, createTypes: [...CREATE_TYPES, 'nas'], deleteOwn: true, requireDomain: false };
   const p = { ...ACCOUNT_DEFAULTS, ...(user?.perms || {}) };
   p.createTypes = (Array.isArray(p.createTypes) ? p.createTypes : CREATE_TYPES).filter((t) => CREATE_TYPES.includes(t));
   return p;
@@ -71,6 +72,6 @@ export function cleanAccountPerms(input = {}, current = {}) {
       p[key] = n;
     }
   }
-  for (const key of ['remoteFiles', 'systemStats', 'deleteOwn']) if (key in input) p[key] = input[key] === true;
+  for (const key of ['remoteFiles', 'systemStats', 'deleteOwn', 'requireDomain']) if (key in input) p[key] = input[key] === true;
   return p;
 }

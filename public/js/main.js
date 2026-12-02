@@ -56,6 +56,18 @@ async function checkUpdate() {
 initTooltips();
 initAppPeek();
 
+// Champs numériques bornés (mémoire, ports, joueurs, taille d'un NAS…) : au-dessus du maximum, la valeur devient le
+// maximum dès la saisie ; sous le minimum, le minimum en quittant le champ
+const clampNumber = (input, low) => {
+  if (!input.matches?.('input[type=number]') || input.value === '') return;
+  const v = Number(String(input.value).replace(',', '.'));
+  if (!Number.isFinite(v)) return;
+  if (input.max !== '' && v > Number(input.max)) input.value = input.max;
+  else if (low && input.min !== '' && v < Number(input.min)) input.value = input.min;
+};
+document.addEventListener('input', (e) => clampNumber(e.target, false), true);
+document.addEventListener('change', (e) => clampNumber(e.target, true), true);
+
 document.addEventListener('change', (e) => {
   const input = e.target.closest?.('[data-file-picker]');
   const name = input?.closest('.file-picker')?.querySelector('.file-name');

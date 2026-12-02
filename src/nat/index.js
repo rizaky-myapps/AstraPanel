@@ -276,6 +276,7 @@ export class PortManager {
       kind: 'game',
       appId: a.id,
       open: !s.skip.includes(a.id),
+      blocked: Boolean(a.portBlocked),
       mappings: (a.type === 'fivem' ? ['tcp', 'udp'] : ['tcp']).map((proto) => ({ proto, port: a.port, lanPort: a.port })),
     }));
     // 15 ports attitrés de chaque serveur : fermés tant qu'ils ne sont pas cochés
@@ -287,6 +288,7 @@ export class PortManager {
         appId: a.id,
         port: x.port,
         open: x.open === true,
+        blocked: Boolean(x.blocked),
         mappings: (x.proto === 'both' ? ['tcp', 'udp'] : [x.proto || 'tcp']).map((proto) => ({ proto, port: x.port, lanPort: x.port })),
       })),
     );
@@ -392,6 +394,7 @@ export class PortManager {
         appId: e.appId || null,
         ruleId: e.ruleId || null,
         open: e.open,
+        blocked: Boolean(e.blocked),
         proto: e.mappings.length > 1 ? 'both' : e.mappings[0].proto,
         port: e.mappings[0].port,
         lanPort: e.mappings[0].lanPort,

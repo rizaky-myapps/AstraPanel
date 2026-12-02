@@ -19,17 +19,40 @@ export function normalizeDomains(input) {
   return out;
 }
 
+// Qui utilise ce domaine ? Le panel, le SFTP, une application (ses domaines, ou le sous-domaine web d'un port attitré
+// de serveur de jeu, par exemple txAdmin). null : libre. exceptAppId : l'application qu'on modifie.
+export function domainOwner(store, domain, exceptAppId = null, { exceptSftp = false } = {}) {
+  const { apps, settings } = store.data;
+  if (settings.panelDomain && settings.panelDomain === domain) return { kind: 'panel', label: 'le panel' };
+  if (!exceptSftp && settings.sftp?.domain && settings.sftp.domain === domain) return { kind: 'sftp', label: 'le SFTP' };
+  for (const a of apps) {
+    if (a.id === exceptAppId) continue;
+    if (a.domains?.includes(domain)) return { kind: 'app', app: a, label: `« ${a.name} »` };
+    const x = a.extraPorts?.find((e) => e.web === domain);
+    if (x) return { kind: 'web', app: a, label: `« ${a.name} » (port ${x.port})` };
+  }
+  return null;
+}
+
 // Un domaine ne peut appartenir qu'à une seule application (ou au panel).
 export function assertDomainsFree(store, domains, exceptAppId = null, { exceptSftp = false } = {}) {
-  const { apps, settings } = store.data;
   for (const domain of domains) {
-    if (settings.panelDomain && settings.panelDomain === domain) {
-      throw new HttpError(409, `Le domaine ${domain} est déjà utilisé par le panel`);
-    }
-    if (!exceptSftp && settings.sftp?.domain && settings.sftp.domain === domain) {
-      throw new HttpError(409, `Le domaine ${domain} est déjà utilisé par le SFTP`);
-    }
-    const other = apps.find((a) => a.id !== exceptAppId && a.domains?.includes(domain));
-    if (other) throw new HttpError(409, `Le domaine ${domain} est déjà utilisé par « ${other.name} »`);
+    const owner = domainOwner(store, domain, exceptAppId, { exceptSftp });
+    if (owner) throw new HttpError(409, `Le domaine ${domain} est déjà utilisé par ${owner.label}`);
   }
 }
+
+// Zone probable d'un nom d'hôte, sans Cloudflare : les deux derniers éléments (« rp.astra.fr » → « astra.fr »)
+export const guessZone = (hostname) => hostname.split('.').slice(-2).join('.');
+
+// Sous-domaine web d'un port de serveur, par défaut : « txadmin-rp.astra.fr » pour un serveur sur « rp.astra.fr »
+// (le certificat gratuit de Cloudflare ne couvre qu'un niveau de sous-domaine : « txadmin.rp.astra.fr » serait refusé en
+// HTTPS), « txadmin.astra.fr » pour un serveur sur le domaine lui-même.
+export function webHostFor(prefix, domain, zone = guessZone(domain)) {
+  if (!domain) return '';
+  if (domain === zone || !domain.endsWith(`.${zone}`)) return `${prefix}.${domain}`;
+  return `${prefix}-${domain.slice(0, -(zone.length + 1)).replace(/\./g, '-')}.${zone}`;
+}
+
+// Le certificat gratuit (Universal SSL) couvre la zone et un seul niveau de sous-domaine
+export const deepSubdomain = (hostname, zone = guessZone(hostname)) => hostname.endsWith(`.${zone}`) && hostname.slice(0, -(zone.length + 1)).includes('.');

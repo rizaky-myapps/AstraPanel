@@ -1,19 +1,27 @@
 // Champs d'un serveur Minecraft (création et onglet Paramètres) : type de serveur, version, mémoire, cœurs.
 import { api } from './api.js';
 import { html, icon, setHTML, tip } from './ui.js';
+import { state } from './state.js';
 
 export const FLAVOR_LABELS = { paper: 'Paper', forge: 'Forge (moddé)', vanilla: 'Vanilla' };
 const cache = new Map();
 
-// Versions disponibles et ressources de la machine (gardées le temps de la session)
+// Versions disponibles et ressources de la machine (gardées le temps de la session ; une liste en erreur est redemandée
+// la fois suivante)
 export function mcInfo(flavor) {
   if (!cache.has(flavor)) {
     cache.set(
       flavor,
-      api.get(`/minecraft/versions?flavor=${flavor}`).catch((err) => {
-        cache.delete(flavor);
-        throw err;
-      }),
+      api.get(`/minecraft/versions?flavor=${flavor}`).then(
+        (info) => {
+          if (info.error) setTimeout(() => cache.delete(flavor), 30_000);
+          return info;
+        },
+        (err) => {
+          cache.delete(flavor);
+          throw err;
+        },
+      ),
     );
   }
   return cache.get(flavor);
@@ -25,6 +33,10 @@ const coresLabel = (n) => `${n} cœur${n > 1 ? 's' : ''}`;
 // mc : { flavor, version, ramMin, ramMax, cores } (mémoire en Mo) ; machine : { memory (Mo), cores } si connue
 export function mcFieldsHTML(mc, machine = null) {
   const cores = machine?.cores || Math.max(mc.cores || 0, 1);
+  // mémoire maximale : celle de la machine, et la limite du compte (Paramètres → Utilisateurs → Permissions)
+  const userMax = state.user?.role !== 'admin' && state.user?.perms?.maxServerRam ? state.user.perms.maxServerRam : null;
+  const maxMo = Math.min(machine?.memory || Infinity, userMax || Infinity);
+  const maxAttr = Number.isFinite(maxMo) ? html`max="${Math.floor((maxMo / 1024) * 4) / 4}"` : '';
   return html`<div class="field">
       <label for="mc-flavor">Serveur ${tip(html`<b>Paper</b> (recommandé) : plus rapide et compatible avec les plugins Bukkit / Spigot.<br /><b>Forge</b> : serveur moddé ; déposez les mods (.jar) dans le dossier <code>mods</code> (onglet Fichiers), les mêmes que ceux des joueurs.<br /><b>Vanilla</b> : le serveur officiel de Mojang, sans modification.`)}</label>
       <select id="mc-flavor" name="mcFlavor">
@@ -40,11 +52,11 @@ export function mcFieldsHTML(mc, machine = null) {
     </div>
     <div class="field">
       <label for="mc-ram-min">Mémoire minimale ${tip('Mémoire réservée dès le démarrage du serveur (option -Xms de Java).')}</label>
-      <div class="input-unit"><input id="mc-ram-min" type="number" name="ramMin" value="${go(mc.ramMin)}" min="0.25" step="0.25" ${machine ? html`max="${go(machine.memory)}"` : ''} required /><span>Go</span></div>
+      <div class="input-unit"><input id="mc-ram-min" type="number" name="ramMin" value="${go(mc.ramMin)}" min="0.25" step="0.25" ${maxAttr} required /><span>Go</span></div>
     </div>
     <div class="field">
-      <label for="mc-ram-max">Mémoire maximale ${tip(html`Le serveur n'utilisera jamais plus (option -Xmx de Java).${machine ? html` La machine a ${go(machine.memory)} Go : gardez-en pour le système et vos autres applications.` : ''} Comptez 2 à 4 Go pour quelques joueurs, davantage avec beaucoup de joueurs ou de plugins.`)}</label>
-      <div class="input-unit"><input id="mc-ram-max" type="number" name="ramMax" value="${go(mc.ramMax)}" min="0.5" step="0.25" ${machine ? html`max="${go(machine.memory)}"` : ''} required /><span>Go</span></div>
+      <label for="mc-ram-max">Mémoire maximale ${tip(html`Le serveur n'utilisera jamais plus (option -Xmx de Java).${machine ? html` La machine a ${go(machine.memory)} Go : gardez-en pour le système et vos autres applications.` : ''}${userMax ? html` Votre compte est limité à ${go(userMax)} Go par serveur.` : ''} Comptez 2 à 4 Go pour quelques joueurs, davantage avec beaucoup de joueurs ou de plugins.`)}</label>
+      <div class="input-unit"><input id="mc-ram-max" type="number" name="ramMax" value="${go(mc.ramMax)}" min="0.5" step="0.25" ${maxAttr} required /><span>Go</span></div>
     </div>
     <div class="field">
       <label for="mc-cores">Cœurs alloués ${tip('Cœurs du processeur que le serveur peut utiliser. « Tous » : aucune limite.')}</label>
@@ -69,6 +81,7 @@ export async function fillVersions(root, flavor) {
       html`<option value="latest">Dernière version (${info.versions[0] || '?'})</option>${info.versions.map((v) => html`<option value="${v}">${v}</option>`)}`,
     );
     select.value = info.versions.includes(current) || current === 'latest' ? current : 'latest';
+    if (info.error) select.title = info.error;
     return info;
   } catch (err) {
     select.title = err.message;
