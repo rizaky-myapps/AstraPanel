@@ -19,10 +19,10 @@ export function authRoutes(router, { auth, store, apps, audit, config }) {
       auth.checkRateLimit(ctx.ip);
       const { token, username, password } = await ctx.json();
       if (!auth.checkSetupToken(token)) throw new HttpError(403, 'Jeton d’installation invalide');
-      const user = await auth.createUser(String(username || '').trim(), password, 'admin');
+      const user = await auth.createUser(String(username || '').trim(), password, 'admin', { master: true });
       auth.resetRateLimit(ctx.ip);
       auth.setSessionCookie(ctx.req, ctx.res, user);
-      audit.record({ user, ip: ctx.ip, category: 'compte', label: 'Création du premier compte administrateur' });
+      audit.record({ user, ip: ctx.ip, category: 'compte', label: 'Création du compte Master' });
       return { user: publicUser(user) };
     },
     { auth: false },
@@ -88,6 +88,9 @@ export function authRoutes(router, { auth, store, apps, audit, config }) {
     async (ctx) => {
       const user = findUser(ctx.params.id);
       const { role, password, username, perms } = await ctx.json();
+      // compte Master : personne d'autre ne le modifie (ni mot de passe, ni pseudo), et son rôle ne change pas
+      if (user.master && user.id !== ctx.user.id) throw new HttpError(403, 'Le compte Master ne peut être modifié que par lui-même');
+      if (user.master && role !== undefined && role !== 'admin') throw new HttpError(400, 'Le compte Master garde son rôle : il ne peut pas être changé');
       // permissions du compte (créer des applications, limites…) ; sans effet pour un administrateur
       if (perms !== undefined) {
         user.perms = cleanAccountPerms(perms, user.perms);
@@ -107,6 +110,7 @@ export function authRoutes(router, { auth, store, apps, audit, config }) {
     (ctx) => {
       if (ctx.params.id === ctx.user.id) throw new HttpError(400, 'Vous ne pouvez pas supprimer votre propre compte');
       const user = findUser(ctx.params.id);
+      if (user.master) throw new HttpError(400, 'Le compte Master ne peut pas être supprimé');
       if (user.role === 'admin' && auth.adminCount() <= 1) throw new HttpError(400, 'Il doit rester au moins un administrateur');
       store.data.users.splice(store.data.users.indexOf(user), 1);
       store.save();

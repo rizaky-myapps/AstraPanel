@@ -89,7 +89,7 @@ export class Auth {
     return this.store.data.users.find((u) => u.username.toLowerCase() === String(username).toLowerCase());
   }
 
-  async createUser(username, password, role = 'user') {
+  async createUser(username, password, role = 'user', { master = false } = {}) {
     validateCredentials(username, password);
     if (!ROLES.includes(role)) throw new HttpError(400, 'Rôle invalide');
     if (this.findUser(username)) throw new HttpError(409, "Ce nom d'utilisateur existe déjà");
@@ -102,6 +102,8 @@ export class Auth {
       createdAt: Date.now(),
       // nouveau compte : thème automatique (clair ou sombre selon l'appareil) et couleur par défaut
       prefs: { theme: 'auto', accent: 'solaire' },
+      // compte créé à l'installation du panel : « Master » (administrateur qui ne peut être ni supprimé ni rétrogradé)
+      ...(master ? { master: true } : {}),
     };
     this.store.data.users.push(user);
     this.store.save();
@@ -118,6 +120,22 @@ export class Auth {
       return null;
     }
     return (await verifyPassword(String(password || ''), user.hash)) ? user : null;
+  }
+
+  // Compte Master : celui créé à l'installation (le premier de la liste). Panels installés avant cette version : le
+  // premier administrateur le devient.
+  ensureMaster() {
+    const users = this.store.data.users;
+    if (!users.length || users.some((u) => u.master)) return null;
+    const first = users.find((u) => u.role === 'admin');
+    if (!first) return null;
+    first.master = true;
+    this.store.save();
+    return first;
+  }
+
+  master() {
+    return this.store.data.users.find((u) => u.master) || null;
   }
 
   adminCount() {
@@ -142,6 +160,7 @@ export class Auth {
   async updateUser(user, { role, password }) {
     if (role !== undefined) {
       if (!ROLES.includes(role)) throw new HttpError(400, 'Rôle invalide');
+      if (user.master && role !== 'admin') throw new HttpError(400, 'Le compte Master garde son rôle : il ne peut pas être changé');
       if (user.role === 'admin' && role !== 'admin' && this.adminCount() <= 1) {
         throw new HttpError(400, 'Il doit rester au moins un administrateur');
       }
@@ -243,6 +262,8 @@ export function publicUser(user) {
     id: user.id,
     username: user.username,
     role: user.role,
+    // compte créé à l'installation : affiché « Master », jamais supprimé ni rétrogradé
+    master: Boolean(user.master),
     createdAt: user.createdAt,
     avatar: user.avatar?.v || null,
     // ce que le compte peut faire (créer des applications, limites…) : tout pour un administrateur

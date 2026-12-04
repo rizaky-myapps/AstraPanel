@@ -123,12 +123,35 @@ export function openUpdateOverlay({ target = null, current: version = null, prog
 
 // ---- Redémarrage de la machine ------------------------------------------------------------------
 const REBOOT_STEPS = ['Demande envoyée', 'Arrêt de la machine', 'Redémarrage du système', 'Panel de nouveau en ligne'];
+const POWEROFF_STEPS = ['Demande envoyée', 'Arrêt des applications et du système', 'Machine éteinte'];
 const REBOOT_NOT_STARTED = 90_000;
 const REBOOT_GIVE_UP = 10 * 60_000;
 
 function renderReboot() {
   const r = current;
   const age = Date.now() - r.screen.startedAt;
+  // extinction : la machine ne revient pas d'elle-même
+  if (r.action === 'poweroff') {
+    const off = r.finished === 'off';
+    const failed = r.finished && !off && r.finished !== 'done';
+    r.screen.render({
+      status: failed ? 'failed' : off ? 'done' : 'busy',
+      title: failed ? 'L’extinction n’a pas abouti' : off ? 'La machine est éteinte' : 'Extinction de la machine',
+      subtitle: r.host || '',
+      percent: off || failed ? 100 : r.wentDown ? 90 : age < 3000 ? 10 : 40,
+      detail: failed
+        ? r.message
+        : off
+          ? 'Rallumez-la (bouton d’alimentation, ou débranchez et rebranchez-la) : le panel, le tunnel et les applications qui démarrent avec la machine repartent tout seuls.'
+          : age < 3000
+            ? 'Demande envoyée : la machine va s’éteindre dans quelques secondes…'
+            : 'Arrêt des applications et du système…',
+      steps: stepsAt(POWEROFF_STEPS, off ? 2 : r.wentDown ? 2 : age < 3000 ? 0 : 1, { done: off, failed }),
+      hint: '',
+      actions: off || failed ? [{ label: 'Recharger la page', primary: true, onClick: () => location.reload() }] : [],
+    });
+    return;
+  }
   let index;
   let percent;
   let detail;
@@ -160,14 +183,22 @@ function applyReboot(p, reachable) {
   const r = current;
   if (r.finished) return;
   const age = Date.now() - r.screen.startedAt;
+  // extinction : le panel ne répond plus → la machine est éteinte
+  if (r.action === 'poweroff' && !reachable) {
+    r.wentDown = true;
+    r.finished = 'off';
+    renderReboot();
+    return;
+  }
   if (!reachable) r.wentDown = true;
   // de nouveau joignable après une coupure, ou nouveau démarrage du système : c'est fini
   else if (r.wentDown || (p.bootId && r.bootId && p.bootId !== r.bootId)) r.finished = 'done';
   if (!r.finished && !r.wentDown && age > REBOOT_NOT_STARTED) {
     r.finished = 'not-started';
+    const verb = r.action === 'poweroff' ? 's’éteindre' : 'redémarrer';
     r.message = isAdmin()
-      ? 'La machine n’a pas commencé à redémarrer. Sur la machine, vérifiez que le service est actif : systemctl status astrapanel-reboot.path'
-      : 'La machine n’a pas commencé à redémarrer : prévenez un administrateur.';
+      ? `La machine n’a pas commencé à ${verb}. Sur la machine, vérifiez que le service est actif : systemctl status astrapanel-reboot.path`
+      : `La machine n’a pas commencé à ${verb} : prévenez un administrateur.`;
   }
   if (!r.finished && age > REBOOT_GIVE_UP) {
     r.finished = 'timeout';
@@ -178,10 +209,10 @@ function applyReboot(p, reachable) {
 }
 
 // Ouvre l'écran de redémarrage (juste après la demande, ou quand le panel signale un redémarrage en cours).
-export function openRebootOverlay({ bootId = null, host = '' } = {}) {
+export function openRebootOverlay({ bootId = null, host = '', action = 'reboot' } = {}) {
   if (current?.kind === 'reboot') return;
   current?.screen.close();
-  current = { kind: 'reboot', screen: openOverlay('Redémarrage de la machine'), bootId, host, wentDown: false, finished: null };
+  current = { kind: 'reboot', action, screen: openOverlay(action === 'poweroff' ? 'Extinction de la machine' : 'Redémarrage de la machine'), bootId, host, wentDown: false, finished: null };
   renderReboot();
   schedule(ACTIVE_POLL);
 }
@@ -215,7 +246,7 @@ async function poll() {
     return;
   }
   if (progress?.reboot) {
-    openRebootOverlay({ bootId: progress.bootId, host: progress.reboot.host });
+    openRebootOverlay({ bootId: progress.bootId, host: progress.reboot.host, action: progress.reboot.action });
     return;
   }
   // le panel a changé de version (mise à jour faite pendant que la page était ouverte, ou en SSH) : on vide le cache

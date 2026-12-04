@@ -14,6 +14,8 @@ import { PortManager } from './nat/index.js';
 import { SftpService } from './sftp/index.js';
 import { WebDavService } from './webdav.js';
 import { NasStats } from './nas-stats.js';
+import { TerminalService } from './terminal/index.js';
+import { acceptWebSocket } from './http/ws.js';
 import { routePerm } from './perms.js';
 import { Updater } from './update.js';
 import { AuditLog } from './audit.js';
@@ -34,13 +36,19 @@ import { fileRoutes } from './routes/files.js';
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-function securityHeaders(res) {
+// Adresse du panel lui-même (en-tête Host), si elle est bien formée : la console de la machine s'y connecte en
+// WebSocket (certains navigateurs, dont d'anciens Safari, ne l'incluent pas dans 'self')
+const HOST_RE = /^([a-z0-9-]+(\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(:\d{1,5})?$/i;
+
+function securityHeaders(res, req) {
+  const host = String(req?.headers?.host || '');
+  const ws = HOST_RE.test(host) ? ` ws://${host} wss://${host}` : '';
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'${ws}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
   );
 }
 
@@ -50,6 +58,8 @@ export function createPanel(cfg = config) {
   const store = new Store(cfg.dbFile);
   const auth = new Auth(store, cfg.dataDir);
   auth.ensureSetupToken();
+  // compte Master (celui créé à l'installation) : désigné une fois pour les panels installés avant
+  auth.ensureMaster();
   const tunnel = new Tunnel({ store, config: cfg });
   // les domaines des applis sont publiés par le tunnel Cloudflare
   const publish = async () => ({ tunnel: await tunnel.sync() });
@@ -77,9 +87,11 @@ export function createPanel(cfg = config) {
   const webdav = new WebDavService({ store, auth, apps, audit, config: cfg });
   // NAS : place occupée (mesurée toutes les heures)
   const nasStats = new NasStats({ apps, file: path.join(cfg.dataDir, 'nas-stats.json') });
+  // console de la machine (Paramètres → Hardware)
+  const terminal = new TerminalService({ config: cfg, audit });
 
   const router = new Router();
-  const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp, webdav, nasStats, diskJobs: disks };
+  const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp, webdav, nasStats, terminal, diskJobs: disks };
   authRoutes(router, deps);
   accountRoutes(router, deps);
   appRoutes(router, deps);
@@ -89,7 +101,7 @@ export function createPanel(cfg = config) {
   diskRoutes(router, deps);
 
   async function handle(req, res) {
-    securityHeaders(res);
+    securityHeaders(res, req);
     const url = new URL(req.url, 'http://localhost');
     const { pathname } = url;
     try {
@@ -163,7 +175,36 @@ export function createPanel(cfg = config) {
   server.requestTimeout = 60 * 60 * 1000; // gros téléversements sur une connexion lente
   server.headersTimeout = 60 * 1000;
 
-  return { server, store, auth, apps, metrics, appMetrics, tunnel, updater, audit, hardware, ports, sftp, webdav, nasStats };
+  // Console de la machine : WebSocket réservé aux administrateurs, depuis une page du panel (même origine). Le premier
+  // message choisit la session : { t: 'start', mode: 'ssh' | 'panel', user, cols, rows }.
+  server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url, 'http://localhost');
+    const refuse = (status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
+    if (url.pathname !== '/api/terminal/ws') return refuse('404 Not Found');
+    const user = auth.userFromRequest(req);
+    let sameOrigin = false;
+    try {
+      sameOrigin = new URL(req.headers.origin).host === req.headers.host;
+    } catch {
+      sameOrigin = false;
+    }
+    if (!user || user.role !== 'admin' || !sameOrigin) return refuse('403 Forbidden');
+    const ws = acceptWebSocket(req, socket, head);
+    if (!ws) return undefined;
+    ws.once('message', (msg) => {
+      try {
+        const start = JSON.parse(String(msg));
+        if (start.t !== 'start') throw new Error('Message de départ attendu');
+        terminal.open(ws, { user, ip: clientIp(req) }, start);
+      } catch (err) {
+        ws.send(JSON.stringify({ t: 'error', message: err.message }));
+        ws.close(1011, 'refusé');
+      }
+    });
+    return undefined;
+  });
+
+  return { server, store, auth, apps, metrics, appMetrics, tunnel, updater, audit, hardware, ports, sftp, webdav, nasStats, terminal };
 }
 
 async function main() {
@@ -183,7 +224,7 @@ async function main() {
   }
 
   const panel = createPanel();
-  const { server, store, auth, apps, metrics, appMetrics, tunnel, updater, ports, sftp, nasStats } = panel;
+  const { server, store, auth, apps, metrics, appMetrics, tunnel, updater, ports, sftp, nasStats, terminal } = panel;
 
   // Premier lancement depuis le démarrage de la machine ? (sans identifiant connu, on considère un simple redémarrage)
   const currentBoot = bootId();
@@ -239,6 +280,7 @@ async function main() {
     metrics.stop();
     appMetrics.stop();
     nasStats.stop();
+    terminal.stop();
     updater.stop();
     ports.shutdown();
     await Promise.all([apps.shutdown(), tunnel.shutdown(), sftp.stop()]);

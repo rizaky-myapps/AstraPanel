@@ -9,7 +9,7 @@ import { appLocations } from './disks.js';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-export function settingsRoutes(router, { store, apps, config, metrics, tunnel, updater, publish, audit, hardware, sftp, webdav }) {
+export function settingsRoutes(router, { store, apps, config, metrics, tunnel, updater, publish, audit, hardware, sftp, webdav, terminal }) {
   // --- Système, historique, stockage ----------------------------------------
   router.get('/api/system', async () => ({
     ...(await systemInfo(config.dataDir)),
@@ -115,6 +115,19 @@ export function settingsRoutes(router, { store, apps, config, metrics, tunnel, u
       const { confirm } = await ctx.json();
       if (confirm !== true) throw new HttpError(400, 'Confirmation manquante');
       return hardware.requestReboot(ctx.user);
+    },
+    { admin: true },
+  );
+  // Console de la machine : SSH disponible, pseudo-terminal, comptes de la machine (connexion : WebSocket, server.js)
+  router.get('/api/terminal', () => terminal.status(), { admin: true });
+
+  // Éteindre la machine (même service root que le redémarrage)
+  router.post(
+    '/api/hardware/poweroff',
+    async (ctx) => {
+      const { confirm } = await ctx.json();
+      if (confirm !== true) throw new HttpError(400, 'Confirmation manquante');
+      return hardware.requestReboot(ctx.user, 'poweroff');
     },
     { admin: true },
   );

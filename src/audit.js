@@ -114,6 +114,7 @@ const ACTIONS = {
   'POST /api/update/apply': (c) => ({ label: 'Mise à jour du panel lancée', detail: c.names.version ? `vers la version ${c.names.version}` : null }),
   'PUT /api/update/auto': (c) => ({ label: c.body?.enabled ? 'Mises à jour automatiques activées' : 'Mises à jour automatiques désactivées' }),
   'POST /api/hardware/reboot': () => ({ label: 'Redémarrage de la machine' }),
+  'POST /api/hardware/poweroff': () => ({ label: 'Extinction de la machine' }),
   // --- Tunnel Cloudflare
   'POST /api/tunnel/install': (c) => ({ label: 'Installation de cloudflared', detail: c.result?.version ? `version ${c.result.version}` : null }),
   'POST /api/tunnel/check-update': () => ({ label: 'Vérification des mises à jour de cloudflared' }),

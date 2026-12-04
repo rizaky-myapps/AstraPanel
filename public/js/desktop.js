@@ -5,7 +5,7 @@
 import { api } from './api.js';
 import { isAdmin, refreshApps, sortedApps, state } from './state.js';
 import { THEMES, applyAppearance, effectiveTheme } from './theme.js';
-import { $, ROLE_LABEL, TYPE_INFO, avatar, copyText, domainUrl, html, icon, openContextMenu, setHTML, statusOf, toast } from './ui.js';
+import { $, TYPE_INFO, avatar, copyText, domainUrl, html, icon, openContextMenu, roleLabel, setHTML, statusOf, toast } from './ui.js';
 import { currentPath, navigate, refreshRoute } from './router.js';
 
 const APP_TABS = {
@@ -311,7 +311,7 @@ function drawUserMenu() {
     $('#mb-popover'),
     html`<div class="popover-user">
         ${avatar(u, 'lg')}
-        <div class="truncate"><b class="truncate">${u.username}</b><span class="faint">${ROLE_LABEL[u.role]}</span></div>
+        <div class="truncate"><b class="truncate">${u.username}</b><span class="faint">${roleLabel(u)}</span></div>
       </div>
       <div class="popover-menu">
         <a href="/settings/compte">${icon('user')} Mon compte</a>

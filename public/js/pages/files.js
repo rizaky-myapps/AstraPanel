@@ -215,8 +215,8 @@ export function filesTab(el, page, app) {
     const kind = kindOf(entry);
     const p = join(st.cwd, entry.name);
     if (kind === 'dir') return load(p);
-    if (kind === 'image' || kind === 'video' || kind === 'audio') return viewer(entry);
-    if (kind === 'pdf') return window.open(rawUrl(p), '_blank', 'noopener');
+    // images, vidéos, sons et PDF : visionneuse dans la page (plus d'onglet à part pour les PDF)
+    if (kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf') return viewer(entry);
     if (kind === 'archive') {
       if (await confirmDialog('Extraire l’archive ?', `Le contenu de « ${entry.name} » sera extrait dans un nouveau dossier.`, { confirmLabel: 'Extraire' })) {
         await extract(entry);
@@ -233,9 +233,10 @@ export function filesTab(el, page, app) {
     await load();
   }
 
-  // Visionneuse plein écran pour images, vidéos et sons (flèches pour passer au suivant).
+  // Visionneuse plein écran pour images, vidéos, sons et PDF (flèches pour passer au suivant). Les PDF s'affichent avec le
+  // lecteur du navigateur, dans la page ; un navigateur qui n'en a pas (Chrome sur Android) propose de les télécharger.
   function viewer(entry) {
-    const media = visible().filter((e) => ['image', 'video', 'audio'].includes(kindOf(e)));
+    const media = visible().filter((e) => ['image', 'video', 'audio', 'pdf'].includes(kindOf(e)));
     let index = Math.max(0, media.findIndex((e) => e.name === entry.name));
     const overlay = document.createElement('div');
     overlay.className = 'viewer';
@@ -259,7 +260,12 @@ export function filesTab(el, page, app) {
               ? html`<img src="${src}" alt="${e.name}" />`
               : kind === 'video'
                 ? html`<video src="${src}" controls autoplay playsinline></video>`
-                : html`<div class="viewer-audio">${icon('music')}<audio src="${src}" controls autoplay></audio></div>`}
+                : kind === 'pdf'
+                  ? navigator.pdfViewerEnabled === false
+                    ? html`<div class="viewer-nopdf">${icon('fileText')}<b>${e.name}</b><span>Ce navigateur n’affiche pas les PDF dans la page.</span>
+                        <div class="row"><a class="btn btn-primary" href="${downloadUrl(join(st.cwd, e.name))}">${icon('download')} Télécharger</a><a class="btn" href="${src}" target="_blank" rel="noopener">${icon('external')} Ouvrir</a></div></div>`
+                    : html`<iframe class="viewer-pdf" src="${src}#view=FitH" title="${e.name}"></iframe>`
+                  : html`<div class="viewer-audio">${icon('music')}<audio src="${src}" controls autoplay></audio></div>`}
             ${media.length > 1 ? html`<button class="viewer-nav next" data-next title="Suivant (→)">${icon('chevronRight')}</button>` : ''}
           </div>`,
       );

@@ -440,3 +440,152 @@ test('cœurs maximum par serveur pour un compte', async (t) => {
   await ctx.request('PATCH', `/api/users/${bob.id}`, { body: { perms: { maxServerCores: 0 } } });
   assert.equal(ctx.panel.apps.effectiveCores(app), 0);
 });
+
+test('compte Master : créé à l’installation, ni supprimé ni rétrogradé, modifiable par lui seul', async (t) => {
+  const ctx = await startTestPanel();
+  t.after(() => ctx.close());
+  await ctx.setupAdmin();
+  const masterCookie = ctx.getCookie();
+  let res = await ctx.request('GET', '/api/auth/status');
+  assert.equal(res.data.user.master, true);
+  assert.equal(res.data.user.role, 'admin');
+  const master = ctx.panel.store.data.users[0];
+  assert.ok(ctx.panel.audit.entries.some((e) => e.label === 'Création du compte Master'));
+
+  // un autre administrateur ne peut ni le supprimer, ni le rétrograder, ni changer son mot de passe ou son pseudo
+  await ctx.request('POST', '/api/users', { body: { username: 'second', password: 'motdepasse456', role: 'admin' } });
+  ctx.setCookie('');
+  await ctx.request('POST', '/api/auth/login', { body: { username: 'second', password: 'motdepasse456' } });
+  assert.equal((await ctx.request('DELETE', `/api/users/${master.id}`)).status, 400);
+  assert.equal((await ctx.request('PATCH', `/api/users/${master.id}`, { body: { role: 'user' } })).status, 403);
+  assert.equal((await ctx.request('PATCH', `/api/users/${master.id}`, { body: { password: 'piratage123' } })).status, 403);
+  assert.equal((await ctx.request('PATCH', `/api/users/${master.id}`, { body: { username: 'pirate' } })).status, 403);
+  assert.equal((await ctx.request('GET', '/api/users')).data.find((u) => u.id === master.id).master, true);
+
+  // lui-même : son rôle ne change pas, mais il change son pseudo
+  ctx.setCookie(masterCookie);
+  res = await ctx.request('PATCH', `/api/users/${master.id}`, { body: { role: 'user' } });
+  assert.equal(res.status, 400);
+  assert.match(res.data.error, /Master/);
+  assert.equal((await ctx.request('PATCH', `/api/users/${master.id}`, { body: { username: 'patron' } })).data.username, 'patron');
+  assert.equal(ctx.panel.store.data.users[0].role, 'admin');
+
+  // panel installé avant cette version : le premier administrateur devient Master
+  delete ctx.panel.store.data.users[0].master;
+  assert.equal(ctx.panel.auth.ensureMaster().id, master.id);
+  assert.equal(ctx.panel.auth.ensureMaster(), null);
+
+  // PDF : affichable dans la visionneuse du panel (cadre de la même origine), pas dans un autre site
+  const { app } = (await ctx.request('POST', '/api/apps', { body: { name: 'Docs', type: 'nas', quotaGb: 1 } })).data;
+  writeFileSync(path.join(app.dir, 'doc.pdf'), '%PDF-1.4\n%%EOF\n');
+  const pdf = await fetch(`${ctx.base}/api/apps/${app.id}/files/raw?path=doc.pdf`, { headers: { Cookie: ctx.getCookie() } });
+  assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+  assert.equal(pdf.headers.get('x-frame-options'), 'SAMEORIGIN');
+  assert.match(pdf.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+  assert.match(pdf.headers.get('content-disposition'), /^inline/);
+});
+
+// Client WebSocket minimal (trames masquées) pour tester la console
+async function wsConnect(base, { cookie = '', origin = base } = {}) {
+  const net = await import('node:net');
+  const crypto = await import('node:crypto');
+  const url = new URL(`${base}/api/terminal/ws`);
+  const socket = net.connect(Number(url.port), url.hostname);
+  await new Promise((r) => socket.once('connect', r));
+  const key = crypto.randomBytes(16).toString('base64');
+  socket.write(
+    [`GET ${url.pathname} HTTP/1.1`, `Host: ${url.host}`, 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Key: ${key}`, 'Sec-WebSocket-Version: 13', `Origin: ${origin}`, ...(cookie ? [`Cookie: ${cookie}`] : []), '', ''].join('\r\n'),
+  );
+  let buf = Buffer.alloc(0);
+  const head = await new Promise((resolve) => {
+    const onData = (d) => {
+      buf = Buffer.concat([buf, d]);
+      const i = buf.indexOf('\r\n\r\n');
+      if (i >= 0) {
+        socket.off('data', onData);
+        const h = buf.subarray(0, i).toString();
+        buf = buf.subarray(i + 4);
+        resolve(h);
+      }
+    };
+    socket.on('data', onData);
+  });
+  const status = Number(head.split(' ')[1]);
+  let text = '';
+  const messages = [];
+  const parse = () => {
+    while (buf.length >= 2) {
+      let len = buf[1] & 0x7f;
+      let pos = 2;
+      if (len === 126) {
+        len = buf.readUInt16BE(2);
+        pos = 4;
+      } else if (len === 127) {
+        len = Number(buf.readBigUInt64BE(2));
+        pos = 10;
+      }
+      if (buf.length < pos + len) return;
+      const op = buf[0] & 0x0f;
+      const payload = buf.subarray(pos, pos + len);
+      if (op === 2) text += payload.toString();
+      else if (op === 1) messages.push(JSON.parse(payload.toString()));
+      buf = buf.subarray(pos + len);
+    }
+  };
+  socket.on('data', (d) => {
+    buf = Buffer.concat([buf, d]);
+    parse();
+  });
+  parse();
+  const send = (obj) => {
+    const payload = Buffer.from(JSON.stringify(obj));
+    const mask = crypto.randomBytes(4);
+    const masked = Buffer.from(payload.map((b, i) => b ^ mask[i & 3]));
+    const header = payload.length < 126 ? Buffer.from([0x81, 0x80 | payload.length]) : Buffer.concat([Buffer.from([0x81, 0x80 | 126]), Buffer.from([payload.length >> 8, payload.length & 255])]);
+    socket.write(Buffer.concat([header, mask, masked]));
+  };
+  return { status, send, socket, output: () => text, messages };
+}
+
+test('console de la machine : WebSocket réservé aux administrateurs, terminal du compte du panel', async (t) => {
+  const { waitFor } = await import('./helpers.js');
+  const ctx = await startTestPanel();
+  t.after(() => ctx.close());
+  await ctx.setupAdmin();
+  const cookie = ctx.getCookie();
+  // refus : sans compte, depuis un autre site
+  assert.equal((await wsConnect(ctx.base)).status, 403);
+  const other = await wsConnect(ctx.base, { cookie, origin: 'https://pirate.example' });
+  assert.equal(other.status, 403);
+  other.socket.destroy();
+  const st = await ctx.request('GET', '/api/terminal');
+  assert.equal(st.status, 200);
+  assert.ok('ssh' in st.data && Array.isArray(st.data.users));
+  if (!st.data.pty) return t.skip('ni python3 ni script sur cette machine');
+
+  const ws = await wsConnect(ctx.base, { cookie });
+  t.after(() => ws.socket.destroy());
+  assert.equal(ws.status, 101);
+  ws.send({ t: 'start', mode: 'panel', cols: 100, rows: 30 });
+  ws.send({ t: 'i', d: 'echo "bonjour $((40+2))"; stty size\r' });
+  await waitFor(() => /bonjour 42/.test(ws.output()), { timeout: 10_000 });
+  assert.match(ws.output(), /30 100/); // taille du terminal transmise
+  ws.send({ t: 'r', c: 120, r: 40 });
+  ws.send({ t: 'i', d: 'stty size; exit\r' });
+  await waitFor(() => ws.messages.some((m) => m.t === 'exit'), { timeout: 10_000 });
+  if (st.data.pty === 'python3') assert.match(ws.output(), /40 120/); // nouvelle taille
+  assert.ok(ctx.panel.audit.entries.some((e) => e.label === 'Console de la machine ouverte'));
+
+  // mode SSH : connexion à la machine elle-même avec le compte choisi ; un nom de compte piégé est refusé
+  const argv = ctx.panel.terminal.command({ mode: 'ssh', user: 'pi' });
+  assert.equal(argv[0], 'ssh');
+  assert.deepEqual(argv.slice(-2), ['--', 'pi@127.0.0.1']);
+  for (const user of ['-oProxyCommand=touch /tmp/x', 'pi@autre.example', 'a b', '']) assert.throws(() => ctx.panel.terminal.command({ mode: 'ssh', user }), /invalide/);
+
+  // un utilisateur (non administrateur) n'y a pas accès
+  await ctx.request('POST', '/api/users', { body: { username: 'bob', password: 'motdepasse456', role: 'user' } });
+  ctx.setCookie('');
+  await ctx.request('POST', '/api/auth/login', { body: { username: 'bob', password: 'motdepasse456' } });
+  assert.equal((await wsConnect(ctx.base, { cookie: ctx.getCookie() })).status, 403);
+  assert.equal((await ctx.request('GET', '/api/terminal')).status, 403);
+});

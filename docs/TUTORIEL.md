@@ -185,8 +185,9 @@ Le script, qui prend quelques minutes :
    sudo cat /opt/astrapanel/data/setup-token
    ```
 
-3. Choisissez votre nom d'utilisateur et un mot de passe solide (8 caractères minimum). Ce premier compte est
-   **administrateur** (voir l'étape 13 pour ajouter d'autres personnes).
+3. Choisissez votre nom d'utilisateur et un mot de passe solide (8 caractères minimum). Ce premier compte est le
+   compte **Master** : un administrateur qui ne peut être ni supprimé ni rétrogradé (voir l'étape 13 pour ajouter
+   d'autres personnes).
 
 L'écran de connexion affiche l'heure et la date, comme l'écran de verrouillage d'un téléphone. Une fois connecté, le
 panel se présente comme le **bureau d'un système d'exploitation** :
@@ -588,7 +589,8 @@ L'onglet **Fichiers** de chaque application est un gestionnaire de fichiers comp
   (touche Suppr).
 - **Ouvrir un fichier** : les fichiers texte et le code s'ouvrent dans l'**éditeur** (numéros de ligne, Ctrl+S pour
   enregistrer, retour à la ligne activable) ; les **images, vidéos et sons** s'ouvrent dans une visionneuse plein
-  écran (flèches ← → pour passer au suivant, Échap pour fermer) ; les PDF s'ouvrent dans un nouvel onglet.
+  écran (flèches ← → pour passer au suivant, Échap pour fermer) ; les **PDF** s'ouvrent dans la même visionneuse, avec la
+  lecture intégrée du navigateur (pages, zoom, recherche, impression), sans ouvrir de nouvel onglet.
 
 **Accès SFTP.** Le bouton **SFTP** de l'onglet **Fichiers** ouvre une fenêtre avec les informations de connexion de
 l'application, chacune suivie d'un bouton **copier** :
@@ -810,6 +812,10 @@ grade), changer le grade d'un compte avec la liste déroulante, ses **permission
 pseudo (icône @), définir un nouveau mot de passe (icône clé) ou supprimer un compte. Il reste toujours au moins un
 administrateur.
 
+**Le compte Master** (couronne) est celui créé à l'installation du panel. C'est un administrateur qui ne peut pas être
+supprimé et dont le grade ne peut pas être changé ; seul son propriétaire peut modifier son pseudo et son mot de
+passe. Sur un panel installé avant la version 1.6.4, le plus ancien administrateur devient le compte Master.
+
 **Permissions d'un compte** (icône bouclier, comptes « Utilisateur ») :
 
 - **Peut créer** : les types d'applications qu'il peut créer (Bot Discord, Site Node.js, Site statique, Serveur
@@ -950,18 +956,38 @@ pino-pretty, les objets affichés par `console.log`…) : le panel leur donne la
 terminal la plupart des outils n'en mettent pas. Pour des journaux sans couleurs, ajoutez la variable `NO_COLOR`
 (valeur `1`) dans l'onglet **Variables**. Le fichier téléchargé reste du texte brut, sans codes de couleur.
 
-**Redémarrer la machine sans SSH.** **Paramètres → Hardware** (administrateurs) affiche la machine : modèle,
-processeur, mémoire, stockage, température (avec le ventilateur et l'alimentation quand la machine les signale),
-système, adresse IP et durée depuis le dernier démarrage.
-Le bouton **Redémarrer la machine…** demande une validation, puis redémarre la machine quelques secondes plus tard. Comme
-pendant une mise à jour, tout le panel est flouté avec un écran d'attente (demande envoyée, arrêt de la machine,
-redémarrage, panel de nouveau en ligne), affiché à tous les comptes connectés ; la page se recharge toute seule quand
-le panel est de nouveau en ligne (une à deux minutes). Le panel, le tunnel Cloudflare et les
-applications réglées sur **Démarrer avec la machine** repartent automatiquement.
+**Redémarrer ou éteindre la machine sans SSH.** **Paramètres → Hardware** (administrateurs) affiche la machine : nom,
+modèle, processeur, mémoire, stockage, température (avec le ventilateur et l'alimentation quand la machine les
+signale), système, adresse IP et durée depuis le dernier démarrage.
+Les boutons **Éteindre** et **Redémarrer**, en haut à droite de la carte, demandent une validation :
 
-> Comme pour les mises à jour, le panel n'a pas lui-même le droit de redémarrer la machine : il dépose une demande que
-> le petit service `astrapanel-reboot` (installé par `install.sh`) exécute en root. Une demande ne vaut que pour le
-> démarrage en cours : un redémarrage en boucle est impossible.
+- **Redémarrer** : la machine redémarre quelques secondes plus tard. Comme pendant une mise à jour, tout le panel est
+  flouté avec un écran d'attente (demande envoyée, arrêt de la machine, redémarrage, panel de nouveau en ligne),
+  affiché à tous les comptes connectés ; la page se recharge toute seule quand le panel est de nouveau en ligne (une à
+  deux minutes). Le panel, le tunnel Cloudflare et les applications réglées sur **Démarrer avec la machine** repartent
+  automatiquement ;
+- **Éteindre** : la machine s'arrête proprement (applications, panel, système). L'écran d'attente indique **La machine
+  est éteinte** ; tout reste hors ligne jusqu'à ce que vous la rallumiez à la main (bouton d'alimentation, ou en la
+  débranchant puis la rebranchant pour un Raspberry Pi).
+
+> Comme pour les mises à jour, le panel n'a pas lui-même le droit de redémarrer ou d'éteindre la machine : il dépose
+> une demande que le petit service `astrapanel-reboot` (installé par `install.sh`) exécute en root. Une demande ne
+> vaut que pour le démarrage en cours : un redémarrage en boucle est impossible.
+
+**Console de la machine.** Sous la carte de la machine, **Paramètres → Hardware** a un vrai terminal, comme une
+connexion SSH, sans rien installer sur votre ordinateur. Choisissez la connexion puis **Se connecter** :
+
+- **SSH** : connexion à la machine avec un de ses comptes (celui que vous utilisez en SSH, `admin` ou `pi` par
+  exemple) : tapez son mot de passe dans le terminal. Vous avez les droits de ce compte, `sudo` compris. Il faut le
+  serveur SSH sur la machine (coché à l'étape 2 ; sinon `sudo apt install openssh-server`) ;
+- **Compte du panel** : un shell avec le compte `astrapanel`, celui qui fait tourner le panel et les applications,
+  sans droits administrateur (`sudo` ne fonctionne pas).
+
+Le terminal gère les couleurs, les programmes plein écran (`nano`, `vim`, `htop`, `top`, `less`…), les flèches et
+l'historique du shell, Tab, Ctrl+C, etc. Pour **copier**, sélectionnez le texte (puis Ctrl+C) ; pour **coller**,
+Ctrl+V. Maj+Page haut / Page bas fait défiler les lignes précédentes. Le bouton à droite du titre passe la console
+en **plein écran** (Échap est alors envoyé au terminal : gardez Échap appuyé pour quitter le plein écran, ou
+utilisez le bouton). Chaque ouverture de la console est notée dans le **Journal** (catégorie Machine).
 
 **Sauvegarder** applications, configuration, comptes et historique :
 

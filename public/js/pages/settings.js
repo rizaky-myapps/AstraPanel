@@ -6,6 +6,7 @@ import { clearCacheAndReload, openRebootOverlay, openUpdateOverlay } from '../up
 import {
   $,
   ROLE_LABEL,
+  roleLabel,
   avatar,
   confirmDialog,
   copyText,
@@ -27,6 +28,7 @@ import {
   withBusy,
 } from '../ui.js';
 import { renderAnsi } from '../ansi.js';
+import { Terminal } from '../terminal.js';
 import { domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
 import { refreshRoute } from '../router.js';
 
@@ -197,8 +199,10 @@ async function accountTab(el, page) {
             <button type="button" class="btn btn-ghost btn-sm btn-icon" data-rename title="Changer de pseudo" aria-label="Changer de pseudo">${icon('edit')}</button>
           </div>
           <div class="account-meta">
-            <span>${icon(u.role === 'admin' ? 'shield' : 'user')} ${ROLE_LABEL[u.role]} ${tip(
-              u.role === 'admin'
+            <span>${icon(u.master ? 'crown' : u.role === 'admin' ? 'shield' : 'user')} ${roleLabel(u)} ${tip(
+              u.master
+                ? 'Compte créé à l’installation du panel : accès complet, comme un administrateur. Il ne peut être ni supprimé ni rétrogradé, et personne d’autre ne peut changer son pseudo ou son mot de passe.'
+                : u.role === 'admin'
                 ? 'Accès complet : toutes les applications, utilisateurs, mises à jour, tunnel, stockage, machine et journal.'
                 : 'Vous voyez les applications que vous avez créées et celles auxquelles on vous a donné accès (onglet « Utilisateurs » de chaque application). Les paramètres du panel sont réservés aux administrateurs.',
             )}</span>
@@ -472,7 +476,8 @@ async function usersTab(el, page) {
     html`<div class="card">
       <div class="card-header">
         <h2>${icon('users')} Utilisateurs ${tip(
-          html`<b>Administrateur</b> : accès complet (toutes les applications, paramètres, utilisateurs, mises à jour, tunnel, stockage, machine, journal, suppression d'applications).<br /><br />
+          html`<b>Master</b> : le compte créé à l'installation du panel. Accès complet ; il ne peut être ni supprimé ni rétrogradé, et seul lui-même peut changer son pseudo et son mot de passe.<br /><br />
+            <b>Administrateur</b> : accès complet (toutes les applications, paramètres, utilisateurs, mises à jour, tunnel, stockage, machine, journal, suppression d'applications).<br /><br />
             <b>Utilisateur</b> : voit et gère uniquement les applications qu'il a créées et celles auxquelles on lui a donné accès (onglet « Utilisateurs » de chaque application), ainsi que son mot de passe. Ce qu'il peut créer (types, nombre d'applications et de serveurs, mémoire) se règle avec le bouton ${icon('shield')} « Permissions ».<br /><br />
             Il reste toujours au moins un administrateur.`,
         )}</h2>
@@ -486,15 +491,19 @@ async function usersTab(el, page) {
             ${users.map(
               (u) => html`<tr data-id="${u.id}" data-name="${u.username}">
                 <td><div class="user-cell">${avatar(u)}<span class="truncate">${u.username}${u.id === state.user.id ? html` <span class="faint">(vous)</span>` : ''}</span></div></td>
-                <td class="role-cell">${roleSelect('role', u.role)}</td>
+                <td class="role-cell">${u.master
+                  ? html`<span class="badge accent master-badge">${icon('crown')} Master</span> ${tip('Compte créé à l’installation du panel : administrateur qui ne peut être ni supprimé ni rétrogradé. Seul ce compte peut changer son propre pseudo et son mot de passe.')}`
+                  : roleSelect('role', u.role)}</td>
                 <td class="muted hide-sm">${formatDate(u.createdAt)}</td>
                 <td>
                   <div class="file-actions">
                     <a class="btn btn-ghost btn-sm btn-icon" title="Voir son activité" aria-label="Voir l'activité de ${u.username}" href="/settings/journal/${u.id}">${icon('clock')}</a>
                     ${u.role === 'admin' ? '' : html`<button class="btn btn-ghost btn-sm btn-icon" title="Permissions" aria-label="Permissions de ${u.username}" data-perms>${icon('shield')}</button>`}
-                    <button class="btn btn-ghost btn-sm btn-icon" title="Changer le pseudo" data-rename>${icon('atSign')}</button>
-                    <button class="btn btn-ghost btn-sm btn-icon" title="Définir un nouveau mot de passe" data-password>${icon('key')}</button>
-                    ${u.id === state.user.id ? '' : html`<button class="btn btn-ghost btn-sm btn-icon" title="Supprimer" data-del>${icon('trash')}</button>`}
+                    ${u.master && u.id !== state.user.id
+                      ? ''
+                      : html`<button class="btn btn-ghost btn-sm btn-icon" title="Changer le pseudo" data-rename>${icon('atSign')}</button>
+                          <button class="btn btn-ghost btn-sm btn-icon" title="Définir un nouveau mot de passe" data-password>${icon('key')}</button>`}
+                    ${u.id === state.user.id || u.master ? '' : html`<button class="btn btn-ghost btn-sm btn-icon" title="Supprimer" data-del>${icon('trash')}</button>`}
                   </div>
                 </td>
               </tr>`,
@@ -1898,11 +1907,14 @@ async function portsTab(el, page) {
 async function hardwareTab(el, page) {
   let info = await api.get('/hardware');
   if (!page.active) return;
-  let rebooting = false;
+  let powering = false; // redémarrage ou extinction demandé
+  setHTML(el, html`<div class="stack"><div id="hw-machine"></div><div id="hw-console"></div></div>`);
+  const machineEl = $('#hw-machine', el);
+  // seule la fiche de la machine est actualisée : la console reste ouverte
   const refresh = setInterval(async () => {
-    if (rebooting) return;
+    if (powering) return;
     const next = await api.get('/hardware').catch(() => null);
-    if (next && page.active && !rebooting) {
+    if (next && page.active && !powering) {
       info = next;
       draw();
     }
@@ -1919,59 +1931,235 @@ async function hardwareTab(el, page) {
 
   function draw() {
     const r = info.reboot;
+    const can = r.available && !r.pending && !powering;
     setHTML(
-      el,
-      html`<div class="stack">
-        <div class="card">
-          <div class="card-header"><h2>${icon('cpu')} Machine</h2><span class="spacer"></span><span class="badge plain">${info.hostname}</span></div>
-          <table class="table kv-table">
-            <tbody>
-              <tr><td class="muted">Modèle</td><td><b>${info.model}</b></td></tr>
-              <tr><td class="muted">Processeur</td><td>${[info.cpuModel, `${info.cpus} cœurs`, info.cpuMaxMHz ? `${(info.cpuMaxMHz / 1000).toLocaleString('fr-FR')} GHz max.` : ''].filter(Boolean).join(' · ')}</td></tr>
-              <tr><td class="muted">Mémoire vive</td><td>${formatBytes(info.memory?.total)} <span class="muted">· ${formatBytes(info.memory?.available)} disponibles</span></td></tr>
-              <tr><td class="muted">Stockage du panel</td><td>${info.disk ? html`${formatBytes(info.disk.total)} <span class="muted">· ${formatBytes(info.disk.free)} libres</span>` : '—'}</td></tr>
-              <tr><td class="muted">Température</td><td>${info.temperature != null ? `${info.temperature.toFixed(1).replace('.', ',')} °C` : html`<span class="muted">Capteur indisponible</span>`}${info.fan != null ? html` <span class="muted">· ventilateur ${info.fan.toLocaleString('fr-FR')} tr/min</span>` : ''}</td></tr>
-              ${info.throttling ? html`<tr><td class="muted">Alimentation</td><td>${power()}</td></tr>` : ''}
-              <tr><td class="muted">Système</td><td>${info.os} <span class="muted">· noyau ${info.kernel} · ${info.arch}</span></td></tr>
-              <tr><td class="muted">Adresse IP</td><td>${info.addresses?.length ? info.addresses.map((a) => a.address).join(', ') : '—'}</td></tr>
-              <tr><td class="muted">Allumée depuis</td><td>${formatDuration(info.uptime * 1000)} <span class="muted">· démarrée le ${formatDate(info.bootedAt)}</span></td></tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div class="card danger-card" id="reboot-card">
-          <div class="card-header danger-head">
-            <h2>${icon('restart')} Redémarrer la machine ${tip(html`Redémarre la machine. Le panel et le tunnel Cloudflare repartent tout seuls, ainsi que les applications dont l'option
-              <b>Démarrer avec la machine</b> est activée. Comptez une à deux minutes pendant lesquelles vos sites et bots sont hors ligne.`)}</h2>
-          </div>
-          ${r.available
-            ? ''
-            : html`<div class="card-body"><div class="alert warn">${icon('alert')}<div>Le service de redémarrage n'est pas encore installé sur la machine : il le sera à la prochaine mise à jour du panel (ou en relançant <code>sudo ./install.sh</code>).</div></div></div>`}
-          <div class="card-foot">
-            <button class="btn btn-danger" data-reboot ${r.available && !r.pending ? '' : 'disabled'}>${icon('restart')} Redémarrer la machine…</button>
+      machineEl,
+      html`<div class="card">
+        <div class="card-header hw-head">
+          <h2>${icon('cpu')} Machine ${tip(html`<b>Redémarrer</b> : le panel et le tunnel Cloudflare repartent tout seuls, ainsi que les applications dont l'option
+            <b>Démarrer avec la machine</b> est activée (une à deux minutes hors ligne).<br /><b>Éteindre</b> : tout s'arrête jusqu'à ce que la machine soit
+            rallumée à la main (bouton d'alimentation, ou en la débranchant puis la rebranchant).`)}</h2>
+          <span class="spacer"></span>
+          <div class="hw-power">
+            <button class="btn btn-sm btn-danger" data-power="poweroff" ${can ? '' : 'disabled'}>${icon('power')} Éteindre</button>
+            <button class="btn btn-sm" data-power="reboot" ${can ? '' : 'disabled'}>${icon('restart')} Redémarrer</button>
           </div>
         </div>
+        ${r.available
+          ? ''
+          : html`<div class="card-body"><div class="alert warn">${icon('alert')}<div>Le service de redémarrage et d'extinction n'est pas encore installé sur la machine : il le sera à la prochaine mise à jour du panel (ou en relançant <code>sudo ./install.sh</code>).</div></div></div>`}
+        ${r.pending ? html`<div class="card-body"><div class="alert info">${icon('info')}<div>Un redémarrage ou une extinction est en cours.</div></div></div>` : ''}
+        <table class="table kv-table">
+          <tbody>
+            <tr><td class="muted">Nom</td><td><b>${info.hostname}</b></td></tr>
+            <tr><td class="muted">Modèle</td><td><b>${info.model}</b></td></tr>
+            <tr><td class="muted">Processeur</td><td>${[info.cpuModel, `${info.cpus} cœurs`, info.cpuMaxMHz ? `${(info.cpuMaxMHz / 1000).toLocaleString('fr-FR')} GHz max.` : ''].filter(Boolean).join(' · ')}</td></tr>
+            <tr><td class="muted">Mémoire vive</td><td>${formatBytes(info.memory?.total)} <span class="muted">· ${formatBytes(info.memory?.available)} disponibles</span></td></tr>
+            <tr><td class="muted">Stockage du panel</td><td>${info.disk ? html`${formatBytes(info.disk.total)} <span class="muted">· ${formatBytes(info.disk.free)} libres</span>` : '—'}</td></tr>
+            <tr><td class="muted">Température</td><td>${info.temperature != null ? `${info.temperature.toFixed(1).replace('.', ',')} °C` : html`<span class="muted">Capteur indisponible</span>`}${info.fan != null ? html` <span class="muted">· ventilateur ${info.fan.toLocaleString('fr-FR')} tr/min</span>` : ''}</td></tr>
+            ${info.throttling ? html`<tr><td class="muted">Alimentation</td><td>${power()}</td></tr>` : ''}
+            <tr><td class="muted">Système</td><td>${info.os} <span class="muted">· noyau ${info.kernel} · ${info.arch}</span></td></tr>
+            <tr><td class="muted">Adresse IP</td><td>${info.addresses?.length ? info.addresses.map((a) => a.address).join(', ') : '—'}</td></tr>
+            <tr><td class="muted">Allumée depuis</td><td>${formatDuration(info.uptime * 1000)} <span class="muted">· démarrée le ${formatDate(info.bootedAt)}</span></td></tr>
+          </tbody>
+        </table>
       </div>`,
     );
-    $('[data-reboot]', el)?.addEventListener('click', confirmReboot);
+    machineEl.querySelectorAll('[data-power]').forEach((b) => b.addEventListener('click', confirmPower));
   }
 
-  async function confirmReboot(e) {
+  async function confirmPower(e) {
+    const action = e.currentTarget.dataset.power;
+    const host = `${info.model} (${info.hostname})`;
     const ok = await confirmDialog(
-      'Redémarrer la machine ?',
-      `${info.model} (${info.hostname}) va redémarrer maintenant. Le panel, vos sites et vos bots seront indisponibles pendant une à deux minutes.`,
-      { danger: true, confirmLabel: 'Valider le redémarrage' },
+      action === 'poweroff' ? 'Éteindre la machine ?' : 'Redémarrer la machine ?',
+      action === 'poweroff'
+        ? `${host} va s'éteindre maintenant. Le panel, vos sites et vos bots resteront hors ligne jusqu'à ce que la machine soit rallumée à la main.`
+        : `${host} va redémarrer maintenant. Le panel, vos sites et vos bots seront indisponibles pendant une à deux minutes.`,
+      { danger: true, confirmLabel: action === 'poweroff' ? 'Valider l’extinction' : 'Valider le redémarrage' },
     );
     if (!ok) return;
     await withBusy(e.target.closest('button'), async () => {
-      const { bootId } = await api.post('/hardware/reboot', { confirm: true });
-      rebooting = true;
-      // même écran flouté que pour une mise à jour ; il se ferme et recharge la page au retour du panel
-      openRebootOverlay({ bootId: bootId || info.bootId, host: `${info.model} (${info.hostname})` });
+      const { bootId } = await api.post(action === 'poweroff' ? '/hardware/poweroff' : '/hardware/reboot', { confirm: true });
+      powering = true;
+      // même écran flouté que pour une mise à jour (il suit le redémarrage, ou annonce la machine éteinte)
+      openRebootOverlay({ bootId: bootId || info.bootId, host, action });
     });
   }
 
   draw();
+  await machineConsole($('#hw-console', el), page);
+}
+
+// ---- Console de la machine (Hardware) ---------------------------------------------------------
+const CONSOLE_PREF = 'astrapanel:console';
+async function machineConsole(box, page) {
+  const status = await api.get('/terminal').catch(() => ({ ssh: false, pty: null, users: [], panelUser: 'astrapanel' }));
+  if (!page.active) return;
+  let pref = {};
+  try {
+    pref = JSON.parse(localStorage.getItem(CONSOLE_PREF) || '{}');
+  } catch {
+    pref = {};
+  }
+  let mode = status.ssh ? (pref.mode === 'panel' ? 'panel' : 'ssh') : 'panel';
+  let ws = null;
+  let state = 'off'; // off | connecting | on
+
+  setHTML(
+    box,
+    html`<div class="card term-card">
+      <div class="card-header">
+        <h2>${icon('terminal')} Console de la machine ${tip(html`Un terminal sur la machine, comme en SSH.<br /><b>SSH</b> : connexion avec un compte de la machine et son mot de passe,
+          avec ses droits (<code>sudo</code> compris).<br /><b>Compte du panel</b> : un shell avec le compte <code>${status.panelUser}</code>, sans droits administrateur.
+          ${status.ssh ? '' : html`<br />Pour le mode SSH, installez le serveur SSH : <code>sudo apt install openssh-server</code>.`}<br />Copier : sélectionnez le texte.
+          Coller : <kbd>Ctrl</kbd>+<kbd>V</kbd>. Historique : <kbd>Maj</kbd>+<kbd>Page haut</kbd>.`)}</h2>
+        <span class="spacer"></span>
+        <span class="badge" data-term-state></span>
+        <button class="btn btn-sm btn-ghost btn-icon" data-term-full title="Plein écran" aria-label="Plein écran">${icon('maximize')}</button>
+      </div>
+      <div class="term-toolbar">
+        <select data-term-mode aria-label="Connexion">
+          <option value="ssh" ${status.ssh ? '' : 'disabled'} ${mode === 'ssh' ? 'selected' : ''}>SSH${status.ssh ? '' : ' (indisponible)'}</option>
+          <option value="panel" ${mode === 'panel' ? 'selected' : ''}>Compte du panel</option>
+        </select>
+        <input type="text" data-term-user list="term-users" placeholder="Compte de la machine" autocomplete="off" spellcheck="false" aria-label="Compte de la machine" value="${pref.user || status.users[0] || ''}" />
+        <datalist id="term-users">${status.users.map((u) => html`<option value="${u}"></option>`)}</datalist>
+        <button class="btn btn-sm btn-primary" data-term-connect>${icon('play')} Se connecter</button>
+        <button class="btn btn-sm" data-term-disconnect hidden>${icon('stop')} Déconnecter</button>
+      </div>
+      <div class="term-host"></div>
+    </div>`,
+  );
+  const card = $('.term-card', box);
+  const modeSel = $('[data-term-mode]', card);
+  const userInput = $('[data-term-user]', card);
+  const connectBtn = $('[data-term-connect]', card);
+  const disconnectBtn = $('[data-term-disconnect]', card);
+  const stateBadge = $('[data-term-state]', card);
+  const fullBtn = $('[data-term-full]', card);
+
+  const send = (msg) => {
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  };
+  const term = new Terminal($('.term-host', card), {
+    onInput: (d) => send({ t: 'i', d }),
+    onResize: (c, r) => send({ t: 'r', c, r }),
+  });
+
+  function setState(next) {
+    state = next;
+    const labels = { off: ['Déconnectée', 'st-stopped'], connecting: ['Connexion…', 'st-restarting'], on: ['Connectée', 'st-running'] };
+    stateBadge.className = `badge ${labels[state][1]}`;
+    stateBadge.textContent = labels[state][0];
+    connectBtn.hidden = state !== 'off';
+    disconnectBtn.hidden = state === 'off';
+    modeSel.disabled = state !== 'off';
+    userInput.disabled = state !== 'off';
+  }
+  function syncMode() {
+    mode = modeSel.value;
+    userInput.hidden = mode !== 'ssh';
+  }
+  syncMode();
+  setState('off');
+
+  function connect() {
+    const user = userInput.value.trim();
+    if (mode === 'ssh' && !user) {
+      userInput.focus();
+      return toast('Indiquez le compte de la machine', 'err');
+    }
+    try {
+      localStorage.setItem(CONSOLE_PREF, JSON.stringify({ mode, user }));
+    } catch {
+      /* préférence non retenue */
+    }
+    term.clear();
+    term.fit();
+    setState('connecting');
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminal/ws`);
+    sock.binaryType = 'arraybuffer';
+    ws = sock;
+    sock.addEventListener('open', () => {
+      sock.send(JSON.stringify({ t: 'start', mode, user, cols: term.cols, rows: term.rows }));
+      setState('on');
+      term.focus();
+    });
+    sock.addEventListener('message', (ev) => {
+      if (typeof ev.data !== 'string') return term.write(new Uint8Array(ev.data));
+      let msg = null;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return undefined;
+      }
+      if (msg.t === 'exit') term.write(`\r\n\x1b[2m[Session terminée${msg.code ? ` : code ${msg.code}` : ''}]\x1b[0m\r\n`);
+      else if (msg.t === 'error') {
+        term.write(`\r\n\x1b[31m${msg.message}\x1b[0m\r\n`);
+        toast(msg.message, 'err');
+      }
+      return undefined;
+    });
+    sock.addEventListener('close', (ev) => {
+      if (ws !== sock) return;
+      ws = null;
+      if (state === 'connecting' && ev.code === 1006) toast('Connexion à la console impossible', 'err');
+      setState('off');
+    });
+  }
+  function disconnect() {
+    const sock = ws;
+    ws = null;
+    sock?.close(1000, 'fin');
+    if (sock) term.write('\r\n\x1b[2m[Déconnectée]\x1b[0m\r\n');
+    setState('off');
+  }
+
+  modeSel.addEventListener('change', syncMode);
+  userInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') connect();
+  });
+  connectBtn.addEventListener('click', connect);
+  disconnectBtn.addEventListener('click', disconnect);
+
+  // Plein écran : celui du navigateur (Échap reste envoyé au terminal quand le navigateur le permet), sinon la fenêtre
+  const isFull = () => document.fullscreenElement === card || card.classList.contains('is-full');
+  function syncFull() {
+    const full = isFull();
+    setHTML(fullBtn, icon(full ? 'minimize' : 'maximize'));
+    fullBtn.title = full ? 'Quitter le plein écran' : 'Plein écran';
+    fullBtn.setAttribute('aria-label', fullBtn.title);
+    document.body.classList.toggle('term-fullscreen', card.classList.contains('is-full'));
+    if (!full) navigator.keyboard?.unlock?.();
+    requestAnimationFrame(() => term.fit());
+  }
+  fullBtn.addEventListener('click', async () => {
+    if (document.fullscreenElement === card) await document.exitFullscreen().catch(() => {});
+    else if (card.classList.contains('is-full')) card.classList.remove('is-full');
+    else if (card.requestFullscreen) {
+      try {
+        await card.requestFullscreen();
+        await navigator.keyboard?.lock?.(['Escape']).catch(() => {});
+      } catch {
+        card.classList.add('is-full');
+      }
+    } else card.classList.add('is-full');
+    syncFull();
+    term.focus();
+  });
+  document.addEventListener('fullscreenchange', syncFull);
+
+  page.onCleanup(() => {
+    document.removeEventListener('fullscreenchange', syncFull);
+    if (document.fullscreenElement === card) document.exitFullscreen().catch(() => {});
+    document.body.classList.remove('term-fullscreen');
+    const sock = ws;
+    ws = null;
+    sock?.close(1000, 'fin');
+    term.dispose();
+  });
 }
 
 // ---- Journal d'activité ---------------------------------------------------------------

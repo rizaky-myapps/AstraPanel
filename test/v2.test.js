@@ -637,12 +637,12 @@ test('grades : un UTILISATEUR gère ses applis mais pas le panel', async (t) => 
   const users = (await ctx.request('GET', '/api/users')).data;
   const admin = users.find((u) => u.username === 'admin');
   res = await ctx.request('PATCH', `/api/users/${admin.id}`, { body: { role: 'user' } });
-  assert.equal(res.status, 400); // dernier administrateur
+  assert.equal(res.status, 400); // compte Master (créé à l'installation) : jamais rétrogradé
   const alice = users.find((u) => u.username === 'alice');
   res = await ctx.request('PATCH', `/api/users/${alice.id}`, { body: { role: 'admin' } });
   assert.equal(res.data.role, 'admin');
-  res = await ctx.request('PATCH', `/api/users/${admin.id}`, { body: { role: 'user' } });
-  assert.equal(res.data.role, 'user'); // possible maintenant qu'alice est admin
+  res = await ctx.request('PATCH', `/api/users/${alice.id}`, { body: { role: 'user' } });
+  assert.equal(res.data.role, 'user'); // un administrateur ordinaire, lui, peut être rétrogradé
 });
 
 test('accès par application : créateur figé, membres, administrateurs', async (t) => {

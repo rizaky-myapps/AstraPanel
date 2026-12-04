@@ -19,11 +19,11 @@ export class Hardware {
     this.rebootRequest = null; // { at, by } : affiché à tous les comptes jusqu'à l'arrêt de la machine
   }
 
-  // Redémarrage demandé (pour l'écran d'attente de tous les comptes) ; oublié au bout de 15 minutes.
+  // Redémarrage ou extinction demandés (pour l'écran d'attente de tous les comptes) ; oubliés au bout de 15 minutes.
   pendingReboot() {
     const r = this.rebootRequest;
     if (!r || Date.now() - r.at > 15 * 60_000) return null;
-    return { at: r.at, by: r.by, host: os.hostname() };
+    return { at: r.at, by: r.by, host: os.hostname(), action: r.action || 'reboot' };
   }
 
   get rebootAvailable() {
@@ -48,23 +48,25 @@ export class Hardware {
     };
   }
 
-  // Demande le redémarrage au service root « astrapanel-reboot ». La demande porte l'identifiant du démarrage en
-  // cours : le service l'ignore si elle date d'un démarrage précédent (jamais de redémarrage en boucle).
-  async requestReboot(user) {
+  // Demande le redémarrage (action « reboot ») ou l'extinction (« poweroff ») au service root « astrapanel-reboot ».
+  // La demande porte l'identifiant du démarrage en cours : le service l'ignore si elle date d'un démarrage précédent
+  // (jamais de redémarrage ni d'extinction en boucle).
+  async requestReboot(user, action = 'reboot') {
+    if (action !== 'reboot' && action !== 'poweroff') throw new HttpError(400, 'Action inconnue');
     if (!this.rebootAvailable) {
       throw new HttpError(400, 'Le service de redémarrage n’est pas installé : mettez le panel à jour (ou relancez « sudo ./install.sh ») une fois.');
     }
-    if (this.pendingReboot() || (await lstat(this.requestFile).catch(() => null))) throw new HttpError(409, 'Un redémarrage est déjà en cours');
-    this.rebootRequest = { at: Date.now(), by: user.username };
+    if (this.pendingReboot() || (await lstat(this.requestFile).catch(() => null))) throw new HttpError(409, 'Un redémarrage ou une extinction est déjà en cours');
+    this.rebootRequest = { at: Date.now(), by: user.username, action };
     // Le redémarrage part quelques secondes plus tard : toutes les pages ouvertes (elles interrogent le panel toutes
     // les 5 s) ont le temps de voir l'annonce et d'afficher l'écran d'attente avant que la machine ne s'arrête.
-    const write = () => writeFile(this.requestFile, JSON.stringify({ by: user.username, at: Date.now(), bootId: bootId() }), { mode: 0o644 });
+    const write = () => writeFile(this.requestFile, JSON.stringify({ by: user.username, at: Date.now(), bootId: bootId(), action }), { mode: 0o644 });
     const delay = Number(process.env.ASTRA_REBOOT_DELAY ?? 8000);
     if (delay > 0) {
-      setTimeout(() => write().catch((err) => console.error(`Redémarrage impossible : ${err.message}`)), delay).unref?.();
+      setTimeout(() => write().catch((err) => console.error(`${action === 'poweroff' ? 'Extinction' : 'Redémarrage'} impossible : ${err.message}`)), delay).unref?.();
     } else {
       await write();
     }
-    return { ok: true, bootId: bootId(), delay };
+    return { ok: true, bootId: bootId(), delay, action };
   }
 }

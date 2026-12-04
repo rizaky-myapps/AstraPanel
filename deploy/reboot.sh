@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Redémarre la machine à la demande du panel (Paramètres → Hardware).
+# Redémarre ou éteint la machine à la demande du panel (Paramètres → Hardware).
 # Lancé en root par astrapanel-reboot.service, lui-même déclenché par astrapanel-reboot.path.
 set -euo pipefail
 
@@ -21,5 +21,13 @@ case "$request" in
     ;;
 esac
 
-echo "Redémarrage demandé depuis AstraPanel : $request"
-systemctl reboot
+case "$request" in
+  *'"action":"poweroff"'*)
+    echo "Extinction demandée depuis AstraPanel : $request"
+    systemctl poweroff
+    ;;
+  *)
+    echo "Redémarrage demandé depuis AstraPanel : $request"
+    systemctl reboot
+    ;;
+esac

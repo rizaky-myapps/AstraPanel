@@ -55,7 +55,16 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   domaine vers le bon port.
 - Le panel tourne sans privilèges. Pour se mettre à jour, il crée `data/update-request` : une unité systemd `.path`
   lance alors `astrapanel-update` en root, qui télécharge la branche `AstraPanel-Latest` et relance `install.sh`.
-  Même principe pour redémarrer la machine (Paramètres → Hardware) : `data/reboot-request` → `astrapanel-reboot`.
+  Même principe pour redémarrer ou éteindre la machine (Paramètres → Hardware) : `data/reboot-request` (JSON avec
+  `action` : `reboot` ou `poweroff`, et l'identifiant du démarrage en cours) → `astrapanel-reboot`.
+- Console de la machine (Paramètres → Hardware, administrateurs) : WebSocket `/api/terminal/ws` (`src/http/ws.js`,
+  RFC 6455 sans dépendance ; cookie de session, même origine exigée), relié à un pseudo-terminal
+  (`src/terminal/console-pty.py` lancé avec `python3 -I`, taille ajustable ; à défaut `script` d'util-linux).
+  Mode SSH : `ssh <compte>@127.0.0.1` (le panel ne reçoit aucun droit en plus, mot de passe tapé dans le terminal) ;
+  mode panel : shell du compte `astrapanel`. Côté navigateur, `public/js/terminal.js` émule un terminal xterm
+  (couleurs 16/256/24 bits, écran alternatif, zones de défilement, touches, collage).
+- Compte Master : `master: true` sur le compte créé à l'installation (ou, au démarrage, sur le plus ancien
+  administrateur s'il n'y en a pas) ; ni suppression, ni changement de grade, ni modification par un autre compte.
 - Interface : JavaScript natif, sans build. Chaque page a son adresse, sans `#` (History API) : `/home`,
   `/apps/<id>/<onglet>`, `/settings/<onglet>`, `/storage/…`, `/aide/…` ; le serveur renvoie `index.html` pour ces
   adresses (`src/http/panel-assets.js`) et `public/js/router.js` affiche la bonne page. Les anciennes adresses
