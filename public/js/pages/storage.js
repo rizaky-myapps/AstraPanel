@@ -15,6 +15,46 @@ function usageBar(ratio) {
 
 const storageHref = (p) => `/storage/${encodeURIComponent(p)}`;
 const diskHref = (name) => `/storage/disque/${encodeURIComponent(name)}`;
+
+// Barre de navigation du Stockage, comme un explorateur de fichiers : précédent / suivant (historique du navigateur),
+// remonter d'un niveau (dossier parent, ou liste des disques), retour à la liste des disques, et où l'on est.
+// up : adresse du niveau au-dessus (null : déjà tout en haut) ; where : texte affiché (chemin, nom du disque).
+function navBar(up, where) {
+  return html`<nav class="storage-nav" aria-label="Navigation dans le stockage">
+    <button type="button" class="btn btn-ghost btn-sm btn-icon" data-nav="back" title="Précédent (Alt + ←)" aria-label="Précédent">${icon('back')}</button>
+    <button type="button" class="btn btn-ghost btn-sm btn-icon" data-nav="forward" title="Suivant (Alt + →)" aria-label="Suivant">${icon('chevronRight')}</button>
+    ${up
+      ? html`<a class="btn btn-ghost btn-sm btn-icon" href="${up}" data-nav="up" title="Remonter d’un niveau (Retour arrière)" aria-label="Remonter d’un niveau">${icon('up')}</a>`
+      : html`<button type="button" class="btn btn-ghost btn-sm btn-icon" disabled aria-label="Remonter d’un niveau">${icon('up')}</button>`}
+    <a class="btn btn-ghost btn-sm btn-icon" href="/storage" title="Tous les disques" aria-label="Tous les disques">${icon('disk')}</a>
+    <span class="storage-where mono truncate" title="${where}">${where}</span>
+  </nav>`;
+}
+
+// Boutons et raccourcis de la barre (une fois par page) : précédent / suivant, Retour arrière pour remonter
+function wireNav(root, page) {
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-nav]');
+    if (!b) return;
+    if (b.dataset.nav === 'back') history.back();
+    if (b.dataset.nav === 'forward') history.forward();
+  });
+  const onKey = (e) => {
+    if (!root.isConnected) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (e.altKey && e.key === 'ArrowLeft') history.back();
+    else if (e.altKey && e.key === 'ArrowRight') history.forward();
+    else if (e.key === 'Backspace' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const up = root.querySelector('a[data-nav="up"]');
+      if (up) {
+        e.preventDefault();
+        navigate(up.getAttribute('href'));
+      }
+    }
+  };
+  document.addEventListener('keydown', onKey);
+  page.onCleanup(() => document.removeEventListener('keydown', onKey));
+}
 const KIND = {
   usb: ['usb', 'Disque USB'],
   sd: ['sdcard', 'Carte SD'],
@@ -62,6 +102,7 @@ export async function renderStorage(view, page, param) {
   }
   const root = document.createElement('div');
   view.replaceChildren(root);
+  wireNav(root, page);
   if (decoded?.startsWith('disque/')) return diskView(root, page, decoded.slice('disque/'.length));
   if (decoded) return explorer(root, page, decoded);
   return disksView(root, page);
@@ -97,7 +138,8 @@ function watchJob(page, box, onDone) {
 async function disksView(root, page) {
   setHTML(
     root,
-    html`${pageHero({
+    html`${navBar(null, 'Tous les disques')}
+      ${pageHero({
         icon: 'disk',
         tone: 'blue',
         title: 'Stockage',
@@ -156,7 +198,7 @@ async function disksView(root, page) {
 
 // ---- Un disque : ses partitions -------------------------------------------------------------------------------
 async function diskView(root, page, name) {
-  setHTML(root, html`<a class="back" href="/storage">${icon('back')} Disques</a><div id="disk-body"><div class="card stat"><div class="spinner sm"></div></div></div>`);
+  setHTML(root, html`${navBar('/storage', `Disque ${name}`)}<div id="disk-body"><div class="card stat"><div class="spinner sm"></div></div></div>`);
   let info = null;
   let disk = null;
   const body = $('#disk-body', root);
@@ -262,7 +304,7 @@ async function diskView(root, page, name) {
 async function explorer(root, page, current) {
   setHTML(
     root,
-    html`<a class="back" href="/storage">${icon('back')} Disques</a>
+    html`${navBar(current === '/' ? '/storage' : storageHref(current.replace(/\/+$/, '').split('/').slice(0, -1).join('/') || '/'), current)}
       ${pageHero({ icon: 'folder', tone: 'blue', title: 'Contenu', info: 'Dossiers et fichiers, du plus lourd au plus léger (taille réelle sur le disque, sous-dossiers compris).' })}
       <div id="analysis"></div>`,
   );

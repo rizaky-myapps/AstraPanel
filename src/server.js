@@ -74,7 +74,7 @@ export function createPanel(cfg = config) {
   const sftp = new SftpService({ store, config: cfg, auth, apps, audit, publish, ports, tunnel });
   ports.onRangeChange = () => sftp.fitPort().catch(() => {});
   // lecteur réseau (WebDAV) : le dossier d'une application comme un disque sous Windows, macOS ou Linux
-  const webdav = new WebDavService({ store, auth, apps, audit });
+  const webdav = new WebDavService({ store, auth, apps, audit, config: cfg });
   // NAS : place occupée (mesurée toutes les heures)
   const nasStats = new NasStats({ apps, file: path.join(cfg.dataDir, 'nas-stats.json') });
 

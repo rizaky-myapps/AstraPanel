@@ -239,7 +239,9 @@ d'écran :
   **trafic réseau** (reçu et envoyé, en octets par seconde, sur les interfaces physiques et Wi-Fi de la machine), avec
   le choix de la période : **1 h, 12 h, 24 h, 3 j ou 7 j**. Survolez une courbe pour lire la valeur à un instant
   donné. L'historique se remplit au fil du temps (il est conservé 7 jours) ;
-- un clic sur la jauge **Stockage** (administrateurs) ouvre l'onglet **Stockage** : **tous les disques** de la
+- un clic sur la jauge **Stockage** (administrateurs) ouvre l'onglet **Stockage** (en haut, une barre pour se
+  déplacer : **Précédent**, **Suivant**, **Remonter** d'un niveau, **Tous les disques**, et l'emplacement affiché ;
+  au clavier : Alt + ← / →, et Retour arrière pour remonter) : **tous les disques** de la
   machine (carte SD, SSD, disque dur, disque USB…), avec leur taille, leur occupation et leurs badges : **Système**,
   **À formater**, et le **type des applications** qu'il contient (**Bots**, **Sites**, **Serveurs**, avec leur nombre). **Double-cliquez** sur un disque (un simple appui
   sur téléphone) pour voir ses **partitions** : système de fichiers, point de montage, place utilisée, applications
@@ -635,14 +637,26 @@ gardés 30 jours). Son disque se choisit
 dans **Paramètres → Général → Emplacement des applications → NAS**, et l'onglet **Utilisateurs** dit qui y a accès.
 
 **Lecteur réseau (le dossier comme un disque, sans rien installer).** Le bouton **Lecteur réseau** de l'onglet
-**Fichiers** donne l'adresse du dossier de l'application, par exemple `https://panel.monsite.fr/dav/mon-bot-1a2b/`, à
-connecter comme un disque :
+**Fichiers** donne deux adresses du dossier de l'application, à connecter comme un disque :
 
-1. **Windows** : dans l'Explorateur de fichiers, clic droit sur **Ce PC** → **Connecter un lecteur réseau**.
-2. Choisissez une lettre (par exemple `Z:`), collez l'adresse dans **Dossier**, cochez **Se reconnecter lors de la
-   connexion**, puis **Terminer**.
-3. Tapez votre **pseudo** et le **mot de passe** de votre compte AstraPanel, cochez **Mémoriser mes informations
+- **Réseau local**, par exemple `http://192.168.1.20:8080/dav/mon-bot-1a2b/` : chez vous, directement vers la machine,
+  rapide et **sans limite de taille** (le mot de passe y passe sans chiffrement, sur votre réseau seulement) ;
+- **Internet**, par exemple `https://panel.monsite.fr/dav/mon-bot-1a2b/` : de partout, en HTTPS par le tunnel
+  Cloudflare, mais **100 Mo au plus par fichier** (limite fixe de l'offre gratuite de Cloudflare). Pour de gros
+  fichiers à distance, utilisez le **SFTP**.
+
+1. **Une seule fois par ordinateur** : bouton **Réglage Windows** de la fenêtre, ouvrez le fichier, acceptez, puis
+   redémarrez l'ordinateur. Il permet les fichiers jusqu'à 4 Go (au lieu de 50 Mo), laisse une heure pour envoyer un
+   fichier (au lieu de 60 secondes : c'est ce qui faisait « décrocher » les gros envois) et accepte l'adresse du
+   réseau local.
+2. **Windows** : dans l'Explorateur de fichiers, clic droit sur **Ce PC** → **Connecter un lecteur réseau**.
+3. Choisissez une lettre (par exemple `Z:`), collez l'adresse dans **Dossier** (celle du réseau local chez vous),
+   cochez **Se reconnecter lors de la connexion**, puis **Terminer**.
+4. Tapez votre **pseudo** et le **mot de passe** de votre compte AstraPanel, cochez **Mémoriser mes informations
    d'identification**.
+
+Bon à savoir : Windows copie d'abord le fichier sur l'ordinateur, puis l'envoie quand la copie semble terminée ; la
+barre de progression peut donc arriver au bout avant l'envoi réel.
 
 Le dossier apparaît dans **Ce PC** comme un disque, avec l'espace libre du disque de la machine : ouvrez, modifiez,
 copiez et supprimez ses fichiers avec n'importe quel logiciel. Sur **Mac** : Finder → **Aller** → **Se connecter au
@@ -657,10 +671,8 @@ applications.
 - Mêmes droits que le gestionnaire de fichiers : chacun ne voit que les applications auxquelles son compte a accès, et
   rien tant que le disque d'une application est débranché. Les connexions et les échecs sont notés dans le
   **Journal**.
-- Windows refuse par défaut d'ouvrir un fichier de **plus de 50 Mo** depuis un lecteur réseau web : le bouton
-  **Réglage Windows (fichiers > 50 Mo)** de la fenêtre télécharge un réglage à ouvrir une fois sur l'ordinateur
-  (acceptez, puis redémarrez) ; la limite passe à 4 Go. L'offre gratuite de Cloudflare refuse les envois de plus de
-  100 Mo : pour les très gros fichiers, utilisez le SFTP.
+- Sans le **Réglage Windows**, Windows refuse les fichiers de plus de 50 Mo, abandonne un envoi qui dure plus de
+  60 secondes et n'accepte pas l'adresse du réseau local.
 - Mot de passe du panel changé : Windows redemande l'identifiant ; sinon, mettez-le à jour dans le **Gestionnaire
   d'identification** de Windows (Informations d'identification Windows).
 - **Paramètres → Général → Lecteur réseau** (administrateurs) l'active ou le désactive.

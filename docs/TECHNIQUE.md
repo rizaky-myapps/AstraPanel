@@ -98,8 +98,11 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   `statfs`. Les fichiers sont toujours servis en `application/octet-stream` + `attachment` + CSP `sandbox` : aucun
   fichier d'application ne s'exécute sur le domaine du panel. `OPTIONS` et `PROPFIND` sur `/` répondent aussi
   (Windows interroge la racine du site). Interface : `public/js/webdav-ui.js` ; réglage `settings.webdav.enabled` ;
-  `public/lecteur-reseau-windows.reg` relève la limite de 50 Mo du client WebDAV de Windows
-  (`FileSizeLimitInBytes`).
+  `public/lecteur-reseau-windows.reg` règle le client WebDAV de Windows (`WebClient\Parameters`) :
+  `FileSizeLimitInBytes` 4 Go, `SendReceiveTimeoutInSec` 3600 s (60 s par défaut : un gros `PUT` était abandonné) et
+  `BasicAuthLevel` 2 (adresse du réseau local en http). `GET /api/webdav` donne aussi `local`
+  (`http://<IP locale>:<port>/dav/`, sans Cloudflare ni sa limite fixe de 100 Mo par requête de l'offre gratuite).
+  Mesuré : 1 Go envoyé en `PUT` directement au panel en 2 s, mémoire stable.
 - Types d'applications (`src/apps/manager.js`) : `bot`, `node`, `static`, `minecraft`, `fivem` (serveurs de jeux :
   `GAME_TYPES`, `isGame`) et `nas` (sans processus : `hasProcess`, ni console, ni démarrage, ni variables, ni
   déploiement). L'interface les présente comme « Serveur de jeu » puis le choix du jeu.

@@ -7852,3 +7852,32 @@ html.theme-anim *::after {
   width: 14px;
   height: 14px;
 }
+
+/* ---- Stockage : barre de navigation (précédent, suivant, remonter, disques, emplacement) ---- */
+.storage-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+.storage-nav .btn-icon[disabled] {
+  opacity: 0.35;
+}
+.storage-where {
+  flex: 1;
+  min-width: 0;
+  margin-left: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.drive-limit {
+  margin-top: 12px;
+}

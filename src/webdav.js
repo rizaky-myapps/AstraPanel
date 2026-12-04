@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { resolveInside, statPath } from './apps/files.js';
 import { HttpError, clientIp, readBody } from './http/util.js';
 import { accountPerms } from './perms.js';
+import { firstLanIpv4 } from './nat/lan.js';
 
 // Lecteur réseau (WebDAV, RFC 4918) : Windows (Ce PC → Connecter un lecteur réseau), macOS (Finder → Se connecter au
 // serveur) et Linux (davs://) montent le dossier d'une application comme un disque, sans rien installer.
@@ -85,8 +86,8 @@ const multistatus = (body, ns = '') => `<?xml version="1.0" encoding="utf-8"?>\n
 const fakeDir = (mtime = Date.now()) => ({ isDirectory: () => true, ino: 0, size: 0, mtimeMs: mtime, birthtimeMs: mtime, ctimeMs: mtime, mtime: new Date(mtime) });
 
 export class WebDavService {
-  constructor({ store, auth, apps, audit = null }) {
-    Object.assign(this, { store, auth, apps, audit });
+  constructor({ store, auth, apps, audit = null, config = null }) {
+    Object.assign(this, { store, auth, apps, audit, config });
     this.cache = new Map(); // identifiants vérifiés → { userId, hash, expires }
     this.pending = new Map(); // vérifications en cours (Windows envoie plusieurs requêtes en même temps)
     this.loginLog = new Map();
@@ -97,10 +98,16 @@ export class WebDavService {
   }
 
   // Adresse et état, pour tous les comptes (fenêtre « Lecteur réseau » de chaque application)
+  // Deux adresses : depuis Internet (HTTPS par le tunnel Cloudflare, qui refuse les envois de plus de 100 Mo) et sur le
+  // réseau local (directement vers la machine : rapide et sans limite de taille ; Windows demande alors le réglage
+  // BasicAuthLevel = 2, fourni dans lecteur-reseau-windows.reg)
   status() {
     const domain = this.store.data.settings.panelDomain || '';
     const tunnel = this.store.data.settings.tunnel;
-    return { enabled: this.settings.enabled, panelDomain: domain, tunnel: Boolean(tunnel?.enabled), url: domain ? `https://${domain}${DAV_PREFIX}/` : null };
+    const host = this.config?.host;
+    const lanIp = host && host !== '0.0.0.0' && host !== '::' && host !== '127.0.0.1' ? host : firstLanIpv4();
+    const local = this.config && host !== '127.0.0.1' && lanIp ? `http://${lanIp}:${this.config.port}${DAV_PREFIX}/` : null;
+    return { enabled: this.settings.enabled, panelDomain: domain, tunnel: Boolean(tunnel?.enabled), url: domain ? `https://${domain}${DAV_PREFIX}/` : null, local, internetLimit: 100 * 1000 * 1000 };
   }
 
   update(input) {

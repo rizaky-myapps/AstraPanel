@@ -172,6 +172,9 @@ test('lecteur réseau (WebDAV) : comme Windows, droits des comptes, confinement,
   r = await ctx.request('GET', '/api/webdav');
   assert.equal(r.data.enabled, true);
   assert.equal(r.data.url, null);
+  // adresse du réseau local : directement vers la machine (sans Cloudflare ni limite de 100 Mo)
+  if (r.data.local) assert.match(r.data.local, /^http:\/\/[\d.]+:\d+\/dav\/$/);
+  assert.equal(r.data.internetLimit, 100 * 1000 * 1000);
   await ctx.request('PATCH', '/api/settings', { body: { panelDomain: 'panel.monsite.fr' } });
   assert.equal((await ctx.request('GET', '/api/webdav')).data.url, 'https://panel.monsite.fr/dav/');
 
