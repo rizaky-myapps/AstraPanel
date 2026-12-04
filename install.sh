@@ -137,17 +137,36 @@ else
 fi
 
 # Services root déclenchés par le panel (qui tourne sans privilèges) : il crée data/update-request pour une mise à
-# jour, data/reboot-request pour redémarrer la machine (Paramètres → Hardware), data/disk-request pour formater ou
-# monter un disque (Stockage)
+# jour, data/reboot-request pour redémarrer ou éteindre la machine (Paramètres → Hardware), data/disk-request pour
+# formater ou monter un disque (Stockage), et se connecte à /run/astrapanel-shell.sock pour le Shell (Paramètres → Shell)
 mkdir -p /var/lib/astrapanel
 chmod 755 "$INSTALL_DIR/deploy/update.sh" "$INSTALL_DIR/deploy/reboot.sh"
 for unit in astrapanel-update.service astrapanel-update.path astrapanel-reboot.service astrapanel-reboot.path \
-  astrapanel-disk.service astrapanel-disk.path; do
-  sed -e "s|@DIR@|$INSTALL_DIR|g" -e "s|@DATA@|$DATA_DIR|g" -e "s|@NODE@|$NODE_BIN|g" \
+  astrapanel-disk.service astrapanel-disk.path astrapanel-shell.socket astrapanel-shell@.service; do
+  sed -e "s|@DIR@|$INSTALL_DIR|g" -e "s|@DATA@|$DATA_DIR|g" -e "s|@NODE@|$NODE_BIN|g" -e "s|@USER@|$PANEL_USER|g" \
     "$INSTALL_DIR/deploy/$unit" >"/etc/systemd/system/$unit"
 done
 ln -sf "$INSTALL_DIR/deploy/update.sh" /usr/local/bin/astrapanel-update
+
+# Shell (Paramètres → Shell) : sudo pour le compte du panel, sans mot de passe (il n'en a pas). Seuls les shells ouverts
+# par astrapanel-shell peuvent s'en servir : le panel et les applications qu'il lance ont NoNewPrivileges, qui bloque sudo.
+if command -v visudo >/dev/null 2>&1; then
+  printf '# AstraPanel : sudo dans le Shell du panel (Paramètres → Shell)\n%s ALL=(ALL:ALL) NOPASSWD: ALL\n' "$PANEL_USER" \
+    >/etc/sudoers.d/astrapanel.tmp
+  chmod 440 /etc/sudoers.d/astrapanel.tmp
+  if visudo -cqf /etc/sudoers.d/astrapanel.tmp; then
+    mv /etc/sudoers.d/astrapanel.tmp /etc/sudoers.d/astrapanel
+  else
+    rm -f /etc/sudoers.d/astrapanel.tmp
+    warn "Règle sudo du Shell refusée par visudo : sudo ne fonctionnera pas dans le Shell du panel."
+  fi
+else
+  warn "sudo n'est pas installé : il ne fonctionnera pas dans le Shell du panel (sudo apt install sudo)."
+fi
+
 systemctl daemon-reload
+systemctl enable astrapanel-shell.socket >/dev/null 2>&1 || true
+systemctl restart astrapanel-shell.socket || warn "Service du Shell non démarré : sudo systemctl status astrapanel-shell.socket"
 for unit in astrapanel-update.path astrapanel-reboot.path astrapanel-disk.path; do
   systemctl enable "$unit" >/dev/null 2>&1
   systemctl start "$unit"

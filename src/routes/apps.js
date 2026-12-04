@@ -209,7 +209,7 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
   router.get('/api/apps/:id/storage-stats', async (ctx) => {
     const app = apps.get(ctx.params.id);
     if (app.type !== 'nas') throw new HttpError(400, 'Statistiques de stockage : NAS seulement');
-    return { ...(await nasStats.query(app)), quota: app.quota || null };
+    return { ...(await nasStats.query(app, { live: ctx.query.get('live') === '1' })), quota: app.quota || null, now: Date.now() };
   });
 
   // dossier de l'application déplacé vers un autre disque (base : un des emplacements proposés, null : data/apps)

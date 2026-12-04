@@ -1,0 +1,15 @@
+# Shell de la machine (Paramètres → Shell) : le panel se connecte à ce socket pour ouvrir un shell avec son compte,
+# sudo compris. Chaque connexion lance une session astrapanel-shell@.service (en root, voir deploy/shell.py).
+[Unit]
+Description=Shell de la machine ouvert depuis AstraPanel
+
+[Socket]
+ListenStream=/run/astrapanel-shell.sock
+SocketUser=root
+SocketGroup=@USER@
+SocketMode=0660
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

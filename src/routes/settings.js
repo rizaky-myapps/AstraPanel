@@ -118,7 +118,7 @@ export function settingsRoutes(router, { store, apps, config, metrics, tunnel, u
     },
     { admin: true },
   );
-  // Console de la machine : SSH disponible, pseudo-terminal, comptes de la machine (connexion : WebSocket, server.js)
+  // Shell de la machine : sudo disponible (service root installé), pseudo-terminal (connexion : WebSocket, server.js)
   router.get('/api/terminal', () => terminal.status(), { admin: true });
 
   // Éteindre la machine (même service root que le redémarrage)

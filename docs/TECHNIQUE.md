@@ -57,12 +57,20 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   lance alors `astrapanel-update` en root, qui télécharge la branche `AstraPanel-Latest` et relance `install.sh`.
   Même principe pour redémarrer ou éteindre la machine (Paramètres → Hardware) : `data/reboot-request` (JSON avec
   `action` : `reboot` ou `poweroff`, et l'identifiant du démarrage en cours) → `astrapanel-reboot`.
-- Console de la machine (Paramètres → Hardware, administrateurs) : WebSocket `/api/terminal/ws` (`src/http/ws.js`,
-  RFC 6455 sans dépendance ; cookie de session, même origine exigée), relié à un pseudo-terminal
-  (`src/terminal/console-pty.py` lancé avec `python3 -I`, taille ajustable ; à défaut `script` d'util-linux).
-  Mode SSH : `ssh <compte>@127.0.0.1` (le panel ne reçoit aucun droit en plus, mot de passe tapé dans le terminal) ;
-  mode panel : shell du compte `astrapanel`. Côté navigateur, `public/js/terminal.js` émule un terminal xterm
-  (couleurs 16/256/24 bits, écran alternatif, zones de défilement, touches, collage).
+- Shell (Paramètres → Shell, administrateurs) : WebSocket `/api/terminal/ws` (`src/http/ws.js`, RFC 6455 sans
+  dépendance ; cookie de session, même origine exigée). Le panel se connecte au socket `/run/astrapanel-shell.sock`
+  (`astrapanel-shell.socket`, root, `Accept=yes`) : `deploy/shell.py` (root) vérifie avec `SO_PEERCRED` que l'appelant
+  est le processus principal du service `astrapanel` (pas une application, qui a pourtant le même compte), ouvre un
+  pseudo-terminal, prend le compte du panel et lance `bash -l`. Échanges : une ligne JSON `{cols, rows}`, réponse
+  `ok` (ou `erreur : …`), puis sortie brute ; vers le shell, des trames `d` (texte tapé) et `r` (taille) préfixées
+  de leur longueur sur 4 octets. Ce shell n'hérite pas du `NoNewPrivileges` du panel : `sudo` y fonctionne grâce à
+  `/etc/sudoers.d/astrapanel` (`NOPASSWD`), alors que le panel et les applications qu'il lance ne peuvent pas s'en
+  servir. Sans le service (développement), le panel lance lui-même le shell, sans sudo
+  (`src/terminal/console-pty.py` avec `python3 -I`, à défaut `script`). Côté navigateur, `public/js/terminal.js`
+  émule un terminal xterm (couleurs 16/256/24 bits, écran alternatif, zones de défilement, touches, collage).
+- Statistiques des NAS (`src/nas-stats.js`) : `du` en priorité basse, un point par heure gardé 30 jours ; en direct
+  (`?live=1`, onglet ouvert) une mesure toutes les 5 s au plus, espacée de 20 fois la durée de la mesure précédente
+  sur un gros NAS ; ces mesures restent en mémoire une heure.
 - Compte Master : `master: true` sur le compte créé à l'installation (ou, au démarrage, sur le plus ancien
   administrateur s'il n'y en a pas) ; ni suppression, ni changement de grade, ni modification par un autre compte.
 - Interface : JavaScript natif, sans build. Chaque page a son adresse, sans `#` (History API) : `/home`,

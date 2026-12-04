@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { startTestPanel } from './helpers.js';
 import { ACCOUNT_DEFAULTS, accountPerms, cleanAccountPerms, fieldsPerms, routePerm } from '../src/perms.js';
@@ -179,6 +180,17 @@ test('serveurs de jeux : FiveM, 15 ports attitrés, ouverture dans la box, NAS, 
   assert.ok(res.data.size >= 5000);
   assert.equal(res.data.files, 1);
   assert.ok(res.data.disk.total > 0);
+  // en direct : un fichier ajouté est compté à la mesure suivante ; l'historique horaire n'en reçoit pas un point de plus
+  writeFileSync(path.join(nas.dir, 'video.mp4'), 'y'.repeat(20000));
+  res = await ctx.request('GET', `/api/apps/${nas.id}/storage-stats?live=1`);
+  assert.equal(res.data.files, 1); // dernière mesure trop récente : valeur connue
+  panel.nasStats.data[nas.id].at -= 10_000;
+  res = await ctx.request('GET', `/api/apps/${nas.id}/storage-stats?live=1`);
+  assert.equal(res.data.files, 2);
+  assert.ok(res.data.size >= 25000);
+  assert.equal(res.data.history.length, 1);
+  assert.equal(res.data.recent.length, 2);
+  assert.ok(res.data.now >= res.data.at);
 
   // compte limité : bots seulement, une application, pas de NAS
   await ctx.request('POST', '/api/users', { body: { username: 'bob', password: 'motdepasse456', role: 'user' } });
@@ -547,7 +559,81 @@ async function wsConnect(base, { cookie = '', origin = base } = {}) {
   return { status, send, socket, output: () => text, messages };
 }
 
-test('console de la machine : WebSocket réservé aux administrateurs, terminal du compte du panel', async (t) => {
+test('Shell : avec le service root (sudo), échanges du panel avec le service', async (t) => {
+  const { waitFor } = await import('./helpers.js');
+  // faux service astrapanel-shell : ligne de départ, « ok » (ou refus), puis trames « d » (texte tapé) et « r » (taille)
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'astra-shell-'));
+  const sockPath = path.join(dir, 'shell.sock');
+  const seen = { starts: [], typed: '', sizes: [] };
+  let refuse = false;
+  const server = net.createServer((c) => {
+    let buf = Buffer.alloc(0);
+    let started = false;
+    c.on('error', () => {});
+    c.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      if (!started) {
+        const nl = buf.indexOf(10);
+        if (nl < 0) return;
+        seen.starts.push(JSON.parse(buf.subarray(0, nl).toString()));
+        buf = buf.subarray(nl + 1);
+        started = true;
+        if (refuse) return c.end('erreur : seul le panel peut ouvrir le Shell\n');
+        c.write('ok\nastrapanel@machine:~$ ');
+      }
+      while (buf.length >= 5 && buf.length >= 5 + buf.readUInt32BE(1)) {
+        const n = buf.readUInt32BE(1);
+        const kind = String.fromCharCode(buf[0]);
+        const payload = buf.subarray(5, 5 + n).toString();
+        buf = buf.subarray(5 + n);
+        if (kind === 'd') {
+          seen.typed += payload;
+          c.write(`reçu ${JSON.stringify(payload)}\r\n`);
+          if (payload.includes('exit')) c.end();
+        } else if (kind === 'r') seen.sizes.push(payload);
+      }
+      return undefined;
+    });
+  });
+  await new Promise((resolve) => server.listen(sockPath, resolve));
+  process.env.ASTRA_SHELL_SOCKET = sockPath;
+  t.after(() => {
+    delete process.env.ASTRA_SHELL_SOCKET;
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const ctx = await startTestPanel();
+  t.after(() => ctx.close());
+  await ctx.setupAdmin();
+  const cookie = ctx.getCookie();
+  assert.deepEqual((await ctx.request('GET', '/api/terminal')).data.sudo, true);
+
+  const ws = await wsConnect(ctx.base, { cookie });
+  t.after(() => ws.socket.destroy());
+  assert.equal(ws.status, 101);
+  // le texte tapé juste après le départ part aussi vers le service
+  ws.send({ t: 'start', cols: 90, rows: 25 });
+  ws.send({ t: 'i', d: 'sudo su\r' });
+  await waitFor(() => /reçu "sudo su\\r"/.test(ws.output()), { timeout: 10_000 });
+  assert.match(ws.output(), /^astrapanel@machine/); // « ok » n'est pas affiché
+  ws.send({ t: 'r', c: 120, r: 40 });
+  ws.send({ t: 'r', c: 5000, r: 1 }); // bornée
+  ws.send({ t: 'i', d: 'exit\r' });
+  await waitFor(() => ws.messages.some((m) => m.t === 'exit'), { timeout: 10_000 });
+  assert.deepEqual(seen.starts[0], { cols: 90, rows: 25 });
+  assert.deepEqual(seen.sizes, ['120 40', '500 5']);
+  assert.ok(ctx.panel.audit.entries.some((e) => e.label === 'Shell de la machine ouvert' && /sudo disponible/.test(e.detail)));
+
+  // refus du service : message d'erreur dans le terminal
+  refuse = true;
+  const ws2 = await wsConnect(ctx.base, { cookie });
+  t.after(() => ws2.socket.destroy());
+  ws2.send({ t: 'start', cols: 80, rows: 24 });
+  await waitFor(() => ws2.messages.some((m) => m.t === 'error'), { timeout: 10_000 });
+  assert.equal(ws2.messages.find((m) => m.t === 'error').message, 'seul le panel peut ouvrir le Shell');
+});
+
+test('Shell : WebSocket réservé aux administrateurs, terminal du compte du panel (sans le service : pas de sudo)', async (t) => {
   const { waitFor } = await import('./helpers.js');
   const ctx = await startTestPanel();
   t.after(() => ctx.close());
@@ -560,7 +646,8 @@ test('console de la machine : WebSocket réservé aux administrateurs, terminal 
   other.socket.destroy();
   const st = await ctx.request('GET', '/api/terminal');
   assert.equal(st.status, 200);
-  assert.ok('ssh' in st.data && Array.isArray(st.data.users));
+  assert.equal(st.data.sudo, false); // service root du Shell absent ici
+  assert.ok(st.data.panelUser);
   if (!st.data.pty) return t.skip('ni python3 ni script sur cette machine');
 
   const ws = await wsConnect(ctx.base, { cookie });
@@ -574,13 +661,7 @@ test('console de la machine : WebSocket réservé aux administrateurs, terminal 
   ws.send({ t: 'i', d: 'stty size; exit\r' });
   await waitFor(() => ws.messages.some((m) => m.t === 'exit'), { timeout: 10_000 });
   if (st.data.pty === 'python3') assert.match(ws.output(), /40 120/); // nouvelle taille
-  assert.ok(ctx.panel.audit.entries.some((e) => e.label === 'Console de la machine ouverte'));
-
-  // mode SSH : connexion à la machine elle-même avec le compte choisi ; un nom de compte piégé est refusé
-  const argv = ctx.panel.terminal.command({ mode: 'ssh', user: 'pi' });
-  assert.equal(argv[0], 'ssh');
-  assert.deepEqual(argv.slice(-2), ['--', 'pi@127.0.0.1']);
-  for (const user of ['-oProxyCommand=touch /tmp/x', 'pi@autre.example', 'a b', '']) assert.throws(() => ctx.panel.terminal.command({ mode: 'ssh', user }), /invalide/);
+  assert.ok(ctx.panel.audit.entries.some((e) => e.label === 'Shell de la machine ouvert' && /sans sudo/.test(e.detail)));
 
   // un utilisateur (non administrateur) n'y a pas accès
   await ctx.request('POST', '/api/users', { body: { username: 'bob', password: 'motdepasse456', role: 'user' } });

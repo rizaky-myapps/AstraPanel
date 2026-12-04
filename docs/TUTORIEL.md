@@ -634,8 +634,10 @@ création, indiquez sa **taille maximale** en Go (au plus la place libre du disq
 une fois pour toutes**. Au-delà, les envois sont refusés (« Espace du NAS plein »), que ce soit par l'onglet Fichiers
 (envoi, copie, compression, extraction d'une archive), le SFTP ou le lecteur réseau. **Supprimer le NAS supprime
 toutes ses données.** Il n'a que les onglets **Fichiers, Paramètres, Utilisateurs et Statistiques** ; ses statistiques
-montrent la place occupée, la taille maximale, le remplissage et le nombre de fichiers (mesurés toutes les heures,
-gardés 30 jours). Son disque se choisit
+montrent la place occupée, la taille maximale, le remplissage et le nombre de fichiers **en direct** : tant que
+l'onglet est ouvert, une nouvelle mesure arrive toutes les quelques secondes (un fichier envoyé apparaît aussitôt), et
+la courbe se choisit sur 1 h, 24 h, 7 j ou 30 j (un point par heure le reste du temps, gardé 30 jours). Sur un très
+gros NAS, les mesures s'espacent d'elles-mêmes pour ne pas occuper le processeur. Son disque se choisit
 dans **Paramètres → Général → Emplacement des applications → NAS**, et l'onglet **Utilisateurs** dit qui y a accès.
 
 **Lecteur réseau (le dossier comme un disque, sans rien installer).** Le bouton **Lecteur réseau** de l'onglet
@@ -778,7 +780,7 @@ AstraPanel a deux grades :
 | Supprimer une application | ✔ | les siennes, si ses permissions le permettent |
 | Page Statistiques (machine) | ✔ | si ses permissions le permettent |
 | Explorateur de stockage | ✔ | |
-| Paramètres : général, utilisateurs, mises à jour, tunnel Cloudflare, gestion de PORT, hardware, journal | ✔ | |
+| Paramètres : général, utilisateurs, mises à jour, tunnel Cloudflare, gestion de PORT, shell, hardware, journal | ✔ | |
 | Gérer son compte : pseudo, photo de profil, mot de passe, autres appareils, apparence | ✔ | ✔ |
 
 **Mon compte.** Chaque compte gère son profil dans **Mon compte** : cliquez sur sa photo, en haut à droite de
@@ -974,20 +976,25 @@ Les boutons **Éteindre** et **Redémarrer**, en haut à droite de la carte, dem
 > une demande que le petit service `astrapanel-reboot` (installé par `install.sh`) exécute en root. Une demande ne
 > vaut que pour le démarrage en cours : un redémarrage en boucle est impossible.
 
-**Console de la machine.** Sous la carte de la machine, **Paramètres → Hardware** a un vrai terminal, comme une
-connexion SSH, sans rien installer sur votre ordinateur. Choisissez la connexion puis **Se connecter** :
-
-- **SSH** : connexion à la machine avec un de ses comptes (celui que vous utilisez en SSH, `admin` ou `pi` par
-  exemple) : tapez son mot de passe dans le terminal. Vous avez les droits de ce compte, `sudo` compris. Il faut le
-  serveur SSH sur la machine (coché à l'étape 2 ; sinon `sudo apt install openssh-server`) ;
-- **Compte du panel** : un shell avec le compte `astrapanel`, celui qui fait tourner le panel et les applications,
-  sans droits administrateur (`sudo` ne fonctionne pas).
+**Shell de la machine.** **Paramètres → Shell** (administrateurs) est un vrai terminal sur la machine, comme une
+connexion SSH, sans rien installer sur votre ordinateur. Il s'ouvre tout seul, avec le compte du panel (`astrapanel`),
+dans le dossier des données du panel (`/opt/astrapanel/data`). `sudo` y fonctionne sans mot de passe : `sudo su` pour
+passer en **root**, `sudo apt upgrade`, `sudo systemctl status astrapanel`… Après `exit`, le bouton **Reconnecter**
+rouvre une session.
 
 Le terminal gère les couleurs, les programmes plein écran (`nano`, `vim`, `htop`, `top`, `less`…), les flèches et
 l'historique du shell, Tab, Ctrl+C, etc. Pour **copier**, sélectionnez le texte (puis Ctrl+C) ; pour **coller**,
-Ctrl+V. Maj+Page haut / Page bas fait défiler les lignes précédentes. Le bouton à droite du titre passe la console
-en **plein écran** (Échap est alors envoyé au terminal : gardez Échap appuyé pour quitter le plein écran, ou
-utilisez le bouton). Chaque ouverture de la console est notée dans le **Journal** (catégorie Machine).
+Ctrl+V. Maj+Page haut / Page bas fait défiler les lignes précédentes. Chaque ouverture du Shell est notée dans le
+**Journal** (catégorie Machine).
+
+> Comme pour les mises à jour, le panel ne lance pas lui-même ce shell : il le demande au petit service
+> `astrapanel-shell` (installé par `install.sh`), qui l'ouvre en dehors du panel ; c'est pour cela que `sudo` y
+> fonctionne. Les applications, elles, ne peuvent pas utiliser `sudo`, et seul le panel peut demander un Shell.
+>
+> ⚠ **Un administrateur du panel a donc tous les droits sur la machine.** Les applications tournent avec le même
+> compte que le panel : n'hébergez que du code de confiance (le vôtre, celui de personnes de confiance), car une
+> application malveillante pourrait s'en prendre au panel puis, par lui, à la machine. Donnez le grade
+> administrateur avec la même prudence qu'un accès root.
 
 **Sauvegarder** applications, configuration, comptes et historique :
 

@@ -1,0 +1,9 @@
+# Une session du Shell de la machine (lancée par astrapanel-shell.socket, une par connexion du panel)
+[Unit]
+Description=Session du Shell d'AstraPanel
+
+[Service]
+ExecStart=/usr/bin/python3 -I @DIR@/deploy/shell.py @USER@ astrapanel.service
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal

@@ -40,6 +40,7 @@ const TABS = [
   { id: 'mises-a-jour', label: 'Mises à jour', icon: 'arrowUpCircle' },
   { id: 'tunnel', label: 'Tunnel Cloudflare', icon: 'cloud' },
   { id: 'ports', label: 'Gestion de PORT', icon: 'router' },
+  { id: 'shell', label: 'Shell', icon: 'terminal' },
   { id: 'hardware', label: 'Hardware', icon: 'cpu' },
   { id: 'journal', label: 'Journal', icon: 'clock' },
 ];
@@ -66,13 +67,13 @@ export function renderSettings(view, page, requested = '', arg = '') {
       : html`${pageHero({
             icon: 'sliders',
             title: 'Paramètres',
-            info: 'Les réglages du panel : utilisateurs, mises à jour, tunnel Cloudflare, ouverture des ports de la box, machine et journal d’activité. Votre compte est dans le menu en haut à droite.',
+            info: 'Les réglages du panel : utilisateurs, mises à jour, tunnel Cloudflare, ouverture des ports de la box, shell et matériel de la machine, journal d’activité. Votre compte est dans le menu en haut à droite.',
           })}
           <nav class="tabs">${TABS.map((t) => html`<a href="/settings/${t.id}" class="${t.id === tab ? 'active' : ''}">${icon(t.icon)} ${t.label}</a>`)}</nav>
           <div id="settings-tab"></div>`,
   );
   const el = $('#settings-tab', root);
-  const renderers = { compte: accountTab, utilisateurs: usersTab, 'mises-a-jour': updateTab, tunnel: tunnelTab, ports: portsTab, general: generalTab, hardware: hardwareTab, journal: journalTab };
+  const renderers = { compte: accountTab, utilisateurs: usersTab, 'mises-a-jour': updateTab, tunnel: tunnelTab, ports: portsTab, general: generalTab, shell: shellTab, hardware: hardwareTab, journal: journalTab };
   return Promise.resolve(renderers[tab](el, page, arg)).catch((err) => {
     if (page.active) setHTML(el, html`<div class="alert err">${icon('alert')}<div>${err.message}</div></div>`);
   });
@@ -1908,9 +1909,6 @@ async function hardwareTab(el, page) {
   let info = await api.get('/hardware');
   if (!page.active) return;
   let powering = false; // redémarrage ou extinction demandé
-  setHTML(el, html`<div class="stack"><div id="hw-machine"></div><div id="hw-console"></div></div>`);
-  const machineEl = $('#hw-machine', el);
-  // seule la fiche de la machine est actualisée : la console reste ouverte
   const refresh = setInterval(async () => {
     if (powering) return;
     const next = await api.get('/hardware').catch(() => null);
@@ -1933,7 +1931,7 @@ async function hardwareTab(el, page) {
     const r = info.reboot;
     const can = r.available && !r.pending && !powering;
     setHTML(
-      machineEl,
+      el,
       html`<div class="card">
         <div class="card-header hw-head">
           <h2>${icon('cpu')} Machine ${tip(html`<b>Redémarrer</b> : le panel et le tunnel Cloudflare repartent tout seuls, ainsi que les applications dont l'option
@@ -1965,7 +1963,7 @@ async function hardwareTab(el, page) {
         </table>
       </div>`,
     );
-    machineEl.querySelectorAll('[data-power]').forEach((b) => b.addEventListener('click', confirmPower));
+    el.querySelectorAll('[data-power]').forEach((b) => b.addEventListener('click', confirmPower));
   }
 
   async function confirmPower(e) {
@@ -1988,56 +1986,35 @@ async function hardwareTab(el, page) {
   }
 
   draw();
-  await machineConsole($('#hw-console', el), page);
 }
 
-// ---- Console de la machine (Hardware) ---------------------------------------------------------
-const CONSOLE_PREF = 'astrapanel:console';
-async function machineConsole(box, page) {
-  const status = await api.get('/terminal').catch(() => ({ ssh: false, pty: null, users: [], panelUser: 'astrapanel' }));
+// ---- Shell : terminal de la machine, avec le compte du panel ------------------------------------
+async function shellTab(el, page) {
+  const status = await api.get('/terminal');
   if (!page.active) return;
-  let pref = {};
-  try {
-    pref = JSON.parse(localStorage.getItem(CONSOLE_PREF) || '{}');
-  } catch {
-    pref = {};
-  }
-  let mode = status.ssh ? (pref.mode === 'panel' ? 'panel' : 'ssh') : 'panel';
   let ws = null;
   let state = 'off'; // off | connecting | on
 
   setHTML(
-    box,
+    el,
     html`<div class="card term-card">
       <div class="card-header">
-        <h2>${icon('terminal')} Console de la machine ${tip(html`Un terminal sur la machine, comme en SSH.<br /><b>SSH</b> : connexion avec un compte de la machine et son mot de passe,
-          avec ses droits (<code>sudo</code> compris).<br /><b>Compte du panel</b> : un shell avec le compte <code>${status.panelUser}</code>, sans droits administrateur.
-          ${status.ssh ? '' : html`<br />Pour le mode SSH, installez le serveur SSH : <code>sudo apt install openssh-server</code>.`}<br />Copier : sélectionnez le texte.
-          Coller : <kbd>Ctrl</kbd>+<kbd>V</kbd>. Historique : <kbd>Maj</kbd>+<kbd>Page haut</kbd>.`)}</h2>
+        <h2>${icon('terminal')} Shell ${tip(html`Un terminal sur la machine, ouvert avec le compte du panel (<code>${status.panelUser}</code>), comme une connexion SSH.
+          ${status.sudo ? html`<br /><code>sudo</code> fonctionne sans mot de passe : <code>sudo su</code> pour passer en root.` : ''}<br />Copier : sélectionnez le texte.
+          Coller : <kbd>Ctrl</kbd>+<kbd>V</kbd>. Lignes précédentes : <kbd>Maj</kbd>+<kbd>Page haut</kbd>.`)}</h2>
         <span class="spacer"></span>
         <span class="badge" data-term-state></span>
-        <button class="btn btn-sm btn-ghost btn-icon" data-term-full title="Plein écran" aria-label="Plein écran">${icon('maximize')}</button>
+        <button class="btn btn-sm" data-term-connect hidden>${icon('refresh')} Reconnecter</button>
       </div>
-      <div class="term-toolbar">
-        <select data-term-mode aria-label="Connexion">
-          <option value="ssh" ${status.ssh ? '' : 'disabled'} ${mode === 'ssh' ? 'selected' : ''}>SSH${status.ssh ? '' : ' (indisponible)'}</option>
-          <option value="panel" ${mode === 'panel' ? 'selected' : ''}>Compte du panel</option>
-        </select>
-        <input type="text" data-term-user list="term-users" placeholder="Compte de la machine" autocomplete="off" spellcheck="false" aria-label="Compte de la machine" value="${pref.user || status.users[0] || ''}" />
-        <datalist id="term-users">${status.users.map((u) => html`<option value="${u}"></option>`)}</datalist>
-        <button class="btn btn-sm btn-primary" data-term-connect>${icon('play')} Se connecter</button>
-        <button class="btn btn-sm" data-term-disconnect hidden>${icon('stop')} Déconnecter</button>
-      </div>
+      ${status.sudo
+        ? ''
+        : html`<div class="card-body term-alert"><div class="alert warn">${icon('alert')}<div><code>sudo</code> n'est pas disponible : le service du Shell n'est pas encore installé sur la machine. Il le sera à la prochaine mise à jour du panel (ou en relançant <code>sudo ./install.sh</code>).</div></div></div>`}
       <div class="term-host"></div>
     </div>`,
   );
-  const card = $('.term-card', box);
-  const modeSel = $('[data-term-mode]', card);
-  const userInput = $('[data-term-user]', card);
+  const card = $('.term-card', el);
   const connectBtn = $('[data-term-connect]', card);
-  const disconnectBtn = $('[data-term-disconnect]', card);
   const stateBadge = $('[data-term-state]', card);
-  const fullBtn = $('[data-term-full]', card);
 
   const send = (msg) => {
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
@@ -2049,41 +2026,21 @@ async function machineConsole(box, page) {
 
   function setState(next) {
     state = next;
-    const labels = { off: ['Déconnectée', 'st-stopped'], connecting: ['Connexion…', 'st-restarting'], on: ['Connectée', 'st-running'] };
+    const labels = { off: ['Déconnecté', ''], connecting: ['Connexion…', 'st-restarting'], on: ['Connecté', 'st-running'] };
     stateBadge.className = `badge ${labels[state][1]}`;
     stateBadge.textContent = labels[state][0];
     connectBtn.hidden = state !== 'off';
-    disconnectBtn.hidden = state === 'off';
-    modeSel.disabled = state !== 'off';
-    userInput.disabled = state !== 'off';
   }
-  function syncMode() {
-    mode = modeSel.value;
-    userInput.hidden = mode !== 'ssh';
-  }
-  syncMode();
-  setState('off');
 
   function connect() {
-    const user = userInput.value.trim();
-    if (mode === 'ssh' && !user) {
-      userInput.focus();
-      return toast('Indiquez le compte de la machine', 'err');
-    }
-    try {
-      localStorage.setItem(CONSOLE_PREF, JSON.stringify({ mode, user }));
-    } catch {
-      /* préférence non retenue */
-    }
     term.clear();
     term.fit();
     setState('connecting');
-    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     const sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminal/ws`);
     sock.binaryType = 'arraybuffer';
     ws = sock;
     sock.addEventListener('open', () => {
-      sock.send(JSON.stringify({ t: 'start', mode, user, cols: term.cols, rows: term.rows }));
+      sock.send(JSON.stringify({ t: 'start', cols: term.cols, rows: term.rows }));
       setState('on');
       term.focus();
     });
@@ -2096,69 +2053,28 @@ async function machineConsole(box, page) {
         return undefined;
       }
       if (msg.t === 'exit') term.write(`\r\n\x1b[2m[Session terminée${msg.code ? ` : code ${msg.code}` : ''}]\x1b[0m\r\n`);
-      else if (msg.t === 'error') {
-        term.write(`\r\n\x1b[31m${msg.message}\x1b[0m\r\n`);
-        toast(msg.message, 'err');
-      }
+      else if (msg.t === 'error') term.write(`\r\n\x1b[31m${msg.message}\x1b[0m\r\n`);
       return undefined;
     });
     sock.addEventListener('close', (ev) => {
       if (ws !== sock) return;
       ws = null;
-      if (state === 'connecting' && ev.code === 1006) toast('Connexion à la console impossible', 'err');
+      if (state === 'connecting' && ev.code === 1006) term.write('\x1b[31mConnexion au Shell impossible\x1b[0m\r\n');
       setState('off');
     });
   }
-  function disconnect() {
-    const sock = ws;
-    ws = null;
-    sock?.close(1000, 'fin');
-    if (sock) term.write('\r\n\x1b[2m[Déconnectée]\x1b[0m\r\n');
-    setState('off');
-  }
 
-  modeSel.addEventListener('change', syncMode);
-  userInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') connect();
-  });
   connectBtn.addEventListener('click', connect);
-  disconnectBtn.addEventListener('click', disconnect);
-
-  // Plein écran : celui du navigateur (Échap reste envoyé au terminal quand le navigateur le permet), sinon la fenêtre
-  const isFull = () => document.fullscreenElement === card || card.classList.contains('is-full');
-  function syncFull() {
-    const full = isFull();
-    setHTML(fullBtn, icon(full ? 'minimize' : 'maximize'));
-    fullBtn.title = full ? 'Quitter le plein écran' : 'Plein écran';
-    fullBtn.setAttribute('aria-label', fullBtn.title);
-    document.body.classList.toggle('term-fullscreen', card.classList.contains('is-full'));
-    if (!full) navigator.keyboard?.unlock?.();
-    requestAnimationFrame(() => term.fit());
-  }
-  fullBtn.addEventListener('click', async () => {
-    if (document.fullscreenElement === card) await document.exitFullscreen().catch(() => {});
-    else if (card.classList.contains('is-full')) card.classList.remove('is-full');
-    else if (card.requestFullscreen) {
-      try {
-        await card.requestFullscreen();
-        await navigator.keyboard?.lock?.(['Escape']).catch(() => {});
-      } catch {
-        card.classList.add('is-full');
-      }
-    } else card.classList.add('is-full');
-    syncFull();
-    term.focus();
-  });
-  document.addEventListener('fullscreenchange', syncFull);
-
   page.onCleanup(() => {
-    document.removeEventListener('fullscreenchange', syncFull);
-    if (document.fullscreenElement === card) document.exitFullscreen().catch(() => {});
-    document.body.classList.remove('term-fullscreen');
     const sock = ws;
     ws = null;
     sock?.close(1000, 'fin');
     term.dispose();
+  });
+  setState('off');
+  // ouvert tout de suite, à la taille de la zone du terminal
+  requestAnimationFrame(() => {
+    if (page.active) connect();
   });
 }
 

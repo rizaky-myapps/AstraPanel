@@ -175,8 +175,8 @@ export function createPanel(cfg = config) {
   server.requestTimeout = 60 * 60 * 1000; // gros téléversements sur une connexion lente
   server.headersTimeout = 60 * 1000;
 
-  // Console de la machine : WebSocket réservé aux administrateurs, depuis une page du panel (même origine). Le premier
-  // message choisit la session : { t: 'start', mode: 'ssh' | 'panel', user, cols, rows }.
+  // Shell de la machine : WebSocket réservé aux administrateurs, depuis une page du panel (même origine). Le premier
+  // message ouvre la session : { t: 'start', cols, rows }.
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://localhost');
     const refuse = (status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);

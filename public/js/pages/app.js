@@ -1206,55 +1206,155 @@ async function portsTab(el, page, app) {
   page.onCleanup(() => clearInterval(timer));
 }
 
-// ---- Statistiques d'un NAS : place occupée, historique, disque ------------------------------------
+// ---- Statistiques d'un NAS : place occupée en direct, historique, disque ------------------------------
+const NAS_RANGES = [
+  { id: '1h', label: '1 h', span: 3600_000 },
+  { id: '24h', label: '24 h', span: 86_400_000 },
+  { id: '7j', label: '7 j', span: 7 * 86_400_000 },
+  { id: '30j', label: '30 j', span: 30 * 86_400_000 },
+];
+const NAS_RANGE_KEY = 'astra.nas-range';
+const NAS_POLL = 3000;
+const ago = (ms) => {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  if (sec < 3) return 'à l’instant';
+  if (sec < 60) return `il y a ${sec} s`;
+  const min = Math.round(sec / 60);
+  return min < 60 ? `il y a ${min} min` : `il y a ${Math.round(min / 60)} h`;
+};
+
 async function nasStatsTab(el, page, app) {
-  const load = () => api.get(`/apps/${app.id}/storage-stats`);
-  let data = await load().catch((err) => ({ error: err.message }));
-  if (!page.active) return;
-  const draw = () => {
+  let range = null;
+  try {
+    range = localStorage.getItem(NAS_RANGE_KEY);
+  } catch {
+    range = null;
+  }
+  if (!NAS_RANGES.some((r) => r.id === range)) range = '1h';
+  let data = null;
+  let skew = 0; // horloge du serveur - horloge du navigateur
+  let drawnKey = '';
+
+  setHTML(
+    el,
+    html`<div class="stack">
+      <div data-nas-error></div>
+      <div class="grid stats app-stats" id="nas-tiles"></div>
+      <div class="section-title">
+        <h2>Place occupée ${tip('Taille du dossier du NAS. En direct pendant que cette page est ouverte (nouvelle mesure toutes les quelques secondes) ; un point par heure le reste du temps, conservé 30 jours.')}</h2>
+        <div class="segmented" role="group" aria-label="Période affichée">
+          ${NAS_RANGES.map((r) => html`<button type="button" data-range="${r.id}" aria-pressed="${r.id === range}">${r.label}</button>`)}
+        </div>
+      </div>
+      <div class="card chart-card"><div class="chart-head"><h3>${icon('folder')} Place occupée</h3><span class="chart-summary"></span></div><div class="chart-body" id="nas-chart"></div></div>
+    </div>`,
+  );
+  const known = (v) => v !== null && v !== undefined;
+
+  function drawTiles() {
     const tile = (ic, title, value, detail) => html`<div class="card stat"><div class="label">${icon(ic)} ${title}</div><div class="value">${value}</div><div class="detail">${detail}</div></div>`;
     const disk = data.disk;
-    setHTML(
-      el,
-      html`<div class="stack">
-        ${data.error ? html`<div class="alert err">${icon('alert')}<div>${data.error}</div></div>` : ''}
-        <div class="grid stats app-stats">
-          ${tile('folder', 'Place occupée', data.size !== null && data.size !== undefined ? formatBytes(data.size) : '—', data.files !== null && data.files !== undefined ? `${data.files.toLocaleString('fr-FR')} fichier${data.files > 1 ? 's' : ''}` : 'calcul en cours…')}
-          ${data.quota
-            ? tile('disk', 'Taille maximale', formatBytes(data.quota), data.size !== null && data.size !== undefined ? `${formatBytes(Math.max(0, data.quota - data.size))} encore libres` : '')
-            : tile('disk', 'Espace libre', disk ? formatBytes(disk.free) : '—', disk ? `sur ${formatBytes(disk.total)}` : '')}
-          ${data.quota
-            ? tile('activity', 'NAS rempli à', data.size !== null && data.size !== undefined ? formatPercent((data.size / data.quota) * 100) : '—', disk ? `disque : ${formatBytes(disk.free)} libres` : '')
-            : tile('activity', 'Disque utilisé', disk ? formatPercent((1 - disk.free / disk.total) * 100) : '—', disk?.mount ? disk.mount : '')}
-          ${tile('clock', 'Mesuré', data.at ? formatDate(data.at) : '—', '')}
-        </div>
-        <div class="section-title"><h2>Place occupée ${tip('Taille du dossier du NAS, mesurée toutes les heures. Conservé 30 jours.')}</h2></div>
-        <div class="card chart-card"><div class="chart-head"><h3>${icon('folder')} Place occupée</h3><span class="chart-summary"></span></div><div class="chart-body" id="nas-chart"></div></div>
-      </div>`,
-    );
-    const points = data.history || [];
-    const end = Date.now();
-    const start = points.length ? Math.min(points[0][0], end - 3600_000) : end - 86_400_000;
+    const now = Date.now() + skew;
+    setHTML($('#nas-tiles', el), [
+      tile('folder', 'Place occupée', known(data.size) ? formatBytes(data.size) : '—', known(data.files) ? `${data.files.toLocaleString('fr-FR')} fichier${data.files > 1 ? 's' : ''}` : 'calcul en cours…'),
+      data.quota
+        ? tile('disk', 'Taille maximale', formatBytes(data.quota), known(data.size) ? `${formatBytes(Math.max(0, data.quota - data.size))} encore libres` : '')
+        : tile('disk', 'Espace libre', disk ? formatBytes(disk.free) : '—', disk ? `sur ${formatBytes(disk.total)}` : ''),
+      data.quota
+        ? tile('activity', 'NAS rempli à', known(data.size) ? formatPercent((data.size / data.quota) * 100) : '—', disk ? `disque : ${formatBytes(disk.free)} libres` : '')
+        : tile('activity', 'Disque utilisé', disk ? formatPercent((1 - disk.free / disk.total) * 100) : '—', disk?.mount ? disk.mount : ''),
+      tile('clock', 'Dernière mesure', data.at ? ago(now - data.at) : '—', document.hidden ? html`<span class="badge">En pause</span>` : html`<span class="badge st-running">En direct</span>`),
+    ]);
+  }
+
+  function drawChart() {
+    const r = NAS_RANGES.find((x) => x.id === range);
+    const end = Date.now() + skew;
+    const start = end - r.span;
+    // historique horaire + mesures en direct ; la place occupée est un niveau : la valeur connue avant le début de la
+    // période vaut aussi au début
+    const all = [...(data.history || []), ...(data.recent || [])].sort((a, b) => a[0] - b[0]).filter((p, i, arr) => !i || p[0] !== arr[i - 1][0]);
+    const before = all.filter((p) => p[0] < start).at(-1);
+    const points = [...(before ? [[start, before[1]]] : []), ...all.filter((p) => p[0] >= start)];
     const values = points.map((p) => p[1]);
+    const card = $('#nas-chart', el).closest('.chart-card');
+    $('.chart-summary', card).textContent = values.length ? `Actuel ${formatBytes(values.at(-1))} · min. ${formatBytes(Math.min(...values))} · max. ${formatBytes(Math.max(...values))}` : '';
     renderLineChart($('#nas-chart', el), {
       points,
       start,
       end,
-      step: 3600_000,
-      domain: [0, data.quota || Math.max(1, ...values) * 1.15],
+      step: r.span, // pas d'interruption : entre deux mesures, la place occupée ne disparaît pas
+      // échelle adaptée aux valeurs (sinon quelques Mo dans un NAS de 2 To resteraient collés en bas), au plus la taille maximale
+      domain: [0, Math.min(data.quota || Infinity, Math.max(1024, ...values) * 1.25)],
       format: (v) => formatBytes(v),
-      label: `Place occupée par ${app.name}`,
+      label: `Place occupée par ${app.name} sur ${r.label}`,
     });
-  };
-  draw();
-  const timer = setInterval(async () => {
-    const next = await load().catch(() => null);
-    if (next && page.active) {
-      data = next;
+  }
+
+  function draw() {
+    if (!data || !page.active) return;
+    setHTML($('[data-nas-error]', el), data.error ? html`<div class="alert err">${icon('alert')}<div>${data.error}</div></div>` : '');
+    drawTiles();
+    // la courbe n'est redessinée que si elle change (sinon l'infobulle sous la souris disparaîtrait)
+    const key = `${range}|${data.at}|${data.size}|${range === '1h' ? '' : Math.floor(Date.now() / 60_000)}`;
+    if (key !== drawnKey) {
+      drawnKey = key;
+      drawChart();
+    }
+  }
+
+  let timer = null;
+  async function load() {
+    clearTimeout(timer);
+    if (!page.active) return;
+    // onglet du navigateur caché : pas de mesure
+    if (!document.hidden) {
+      try {
+        const next = await api.get(`/apps/${app.id}/storage-stats?live=1`);
+        if (!page.active) return;
+        skew = next.now ? next.now - Date.now() : 0;
+        data = next;
+      } catch (err) {
+        data = { ...(data || {}), error: err.message };
+      }
       draw();
     }
-  }, 60_000);
-  page.onCleanup(() => clearInterval(timer));
+    if (page.active) timer = setTimeout(load, NAS_POLL);
+  }
+
+  el.querySelector('.segmented').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-range]');
+    if (!button || button.dataset.range === range) return;
+    range = button.dataset.range;
+    try {
+      localStorage.setItem(NAS_RANGE_KEY, range);
+    } catch {
+      // stockage indisponible
+    }
+    el.querySelectorAll('[data-range]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.range === range)));
+    draw();
+  });
+  const onVisible = () => {
+    if (!document.hidden) load();
+    else if (data) drawTiles();
+  };
+  document.addEventListener('visibilitychange', onVisible);
+  let resizeTimer = null;
+  const onResize = () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      drawnKey = '';
+      draw();
+    }, 150);
+  };
+  window.addEventListener('resize', onResize);
+  page.onCleanup(() => {
+    clearTimeout(timer);
+    clearTimeout(resizeTimer);
+    document.removeEventListener('visibilitychange', onVisible);
+    window.removeEventListener('resize', onResize);
+  });
+  await load();
 }
 
 function dangerZone(app) {

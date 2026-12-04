@@ -1173,7 +1173,7 @@ input[type='file']::file-selector-button:hover {
   border-bottom-color: var(--accent);
 }
 
-/* ---- Hardware : boutons d'alimentation, console de la machine ---- */
+/* ---- Hardware : boutons d'alimentation ; Shell : terminal de la machine ---- */
 .hw-power {
   display: flex;
   gap: 8px;
@@ -1185,52 +1185,19 @@ input[type='file']::file-selector-button:hover {
   flex-direction: column;
   overflow: hidden;
 }
-.term-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-}
-.term-toolbar [hidden] {
+.term-card [hidden] {
   display: none !important;
 }
-.term-toolbar select,
-.term-toolbar input {
-  width: auto;
-  min-width: 0;
-  padding: 4px 9px;
-  height: 30px;
-  font-size: 13px;
+.term-alert {
+  padding-bottom: 0;
 }
-.term-toolbar input {
-  width: 200px;
-  max-width: 100%;
+.term-alert .alert {
+  margin-bottom: 0;
 }
 .term-host {
-  height: calc(100vh - 360px);
-  min-height: 380px;
-}
-.term-card:fullscreen,
-.term-card.is-full {
-  background: var(--panel);
-  border-radius: 0;
-}
-.term-card.is-full {
-  position: fixed;
-  inset: 0;
-  z-index: 300;
-  margin: 0;
-}
-body.term-fullscreen {
-  overflow: hidden;
-}
-.term-card:fullscreen .term-host,
-.term-card.is-full .term-host {
-  flex: 1;
-  height: auto;
-  min-height: 0;
+  height: calc(100vh - 300px);
+  height: calc(100dvh - 300px);
+  min-height: 360px;
 }
 .term {
   position: relative;

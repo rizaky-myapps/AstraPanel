@@ -175,7 +175,9 @@ Le script travaille seul pendant quelques minutes. Il :
 - crée l'utilisateur système `astrapanel`, qui fait tourner le panel et vos applications **sans droits
   administrateur** ;
 - copie le panel dans `/opt/astrapanel` et crée le service `astrapanel`, qui **démarre tout seul avec la machine** ;
-- installe les services de **mise à jour** et de **redémarrage** que le panel déclenche depuis son interface.
+- installe les services de **mise à jour**, de **redémarrage / extinction**, de **disques** et du **Shell** que le panel
+  déclenche depuis son interface, et autorise `sudo` pour le compte `astrapanel` dans le Shell seulement (le panel et
+  les applications ne peuvent pas s'en servir).
 
 À la fin, il affiche l'adresse du panel et un **jeton d'installation** (notez-le) :
 

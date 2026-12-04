@@ -34,6 +34,9 @@ def main():
     argv = sys.argv[3:]
     pid, master = pty.fork()
     if pid == 0:
+        # Python ignore SIGPIPE : le programme lancé doit retrouver le comportement normal (« yes | head »…)
+        for sig in (signal.SIGPIPE, signal.SIGXFSZ):
+            signal.signal(sig, signal.SIG_DFL)
         # taille connue avant que le programme ne démarre
         set_size(0, cols, rows)
         os.execvp(argv[0], argv)
