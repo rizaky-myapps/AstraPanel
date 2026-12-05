@@ -67,7 +67,9 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   `/etc/sudoers.d/astrapanel` (`NOPASSWD`), alors que le panel et les applications qu'il lance ne peuvent pas s'en
   servir. Sans le service (développement), le panel lance lui-même le shell, sans sudo
   (`src/terminal/console-pty.py` avec `python3 -I`, à défaut `script`). Côté navigateur, `public/js/terminal.js`
-  émule un terminal xterm (couleurs 16/256/24 bits, écran alternatif, zones de défilement, touches, collage).
+  émule un terminal xterm (couleurs 16/256/24 bits, écran alternatif, zones de défilement, touches, collage). L'onglet
+  ne défile pas : la hauteur du terminal suit la fenêtre (`ResizeObserver` sur `.window-body`, classe `no-scroll`),
+  seul le terminal défile (au-dessous de 160 px, la page redevient défilante).
 - Statistiques des NAS (`src/nas-stats.js`) : `du` en priorité basse, un point par heure gardé 30 jours ; en direct
   (`?live=1`, onglet ouvert) une mesure toutes les 5 s au plus, espacée de 20 fois la durée de la mesure précédente
   sur un gros NAS ; ces mesures restent en mémoire une heure.
@@ -87,7 +89,12 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   `AddPortMapping`…), ou guide manuel. Ports voulus : serveurs de jeux + `settings.ports.rules` ; les redirections du
   panel portent le commentaire « AstraPanel · … », les autres ne sont jamais touchées. Le jeton d'application de la
   Freebox reste dans `db.json`, jamais renvoyé au navigateur.
-- Disques (`src/disks.js`, onglet Stockage) : lsblk, classement (système, monté, à formater…). Formatage et montage
+- Disques (`src/disks.js`, onglet Stockage) : lsblk, classement (système, monté, à formater…) ; un disque de
+  capacité nulle reste affiché (`noCapacity`, jamais formatable), seul un lecteur amovible vide est ignoré.
+  `hiddenDisks()` lit sysfs (`ASTRA_SYSFS`, `/sys` par défaut) pour les disques que lsblk ne voit pas : contrôleur NVMe
+  sans espace de noms (`/sys/class/nvme/nvmeX` sans `nvmeXnY`, ex. Optane remis à zéro), NVMe caché par Intel RST
+  (`remapped_nvme` du pilote ahci, contrôleur RAID Intel de classe `0x0104`), contrôleur NVMe sans pilote ; renvoyés
+  dans `GET /api/disks` (`hidden`) et `GET /api/hardware` (`hiddenDisks`, avec la liste `disks`). Formatage et montage
   par l'outil root `deploy/disk.mjs` (`astrapanel-disk.path` / `.service`) : le panel écrit `data/disk-request`,
   l'outil revérifie tout avec lsblk (jamais un disque système : partition montée hors de `/mnt` ou `/media`, ou
   mémoire d'échange), puis GPT + ext4, ligne `/etc/fstab` par UUID avec `nofail`, montage dans
@@ -117,9 +124,23 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   (Windows interroge la racine du site). Interface : `public/js/webdav-ui.js` ; réglage `settings.webdav.enabled` ;
   `public/lecteur-reseau-windows.reg` règle le client WebDAV de Windows (`WebClient\Parameters`) :
   `FileSizeLimitInBytes` 4 Go, `SendReceiveTimeoutInSec` 3600 s (60 s par défaut : un gros `PUT` était abandonné) et
-  `BasicAuthLevel` 2 (adresse du réseau local en http). `GET /api/webdav` donne aussi `local`
-  (`http://<IP locale>:<port>/dav/`, sans Cloudflare ni sa limite fixe de 100 Mo par requête de l'offre gratuite).
-  Mesuré : 1 Go envoyé en `PUT` directement au panel en 2 s, mémoire stable.
+  `BasicAuthLevel` 1 (valeur de Windows : Basic seulement en HTTPS). Mesuré : 1 Go envoyé en `PUT` directement au
+  panel en 2 s, mémoire stable.
+- Accès direct du lecteur réseau (`src/webdav-direct.js`, `src/acme.js`) : serveur HTTPS à part (`settings.webdav`
+  `domain`, `port`, gardé dans la plage de la box par `fitPort()` comme le SFTP) qui ne sert que `/dav`, sans
+  Cloudflare ni sa limite de 100 Mo par requête. Deux noms : `<domaine>` (route `kind: 'webdav'`, `A` vers l'IP
+  publique, ligne « webdav » des ports de la box) et `local.<domaine>` (route `kind: 'webdav-local'`, `A` vers l'IP
+  locale de la machine, `firstLanIpv4()`, pour rester rapide à la maison sans dépendre du NAT loopback de la box ;
+  resynchronisé quand l'IP locale change). Certificat Let's Encrypt pour les deux noms, client ACME sans dépendance
+  (`src/acme.js` : JWS ES256, CSR en DER, défi dns-01 posé par l'API Cloudflare avec `tunnel.setTxt` / `removeTxt`,
+  puis attente de la propagation sur 1.1.1.1 et 8.8.8.8) ; il faut donc le tunnel en mode « Géré depuis le panel ».
+  Compte ACME sans e-mail. Clés et certificat dans `data/webdav-tls/` (0600), état dans `settings.webdav.cert` ;
+  renouvellement au dernier tiers de validité (vérifié toutes les 12 h), nouvel essai après 1 h, 6 h puis 24 h.
+  `ASTRA_ACME_DIRECTORY` change de serveur ACME, `ASTRA_ACME_DNS_WAIT` remplace l'attente DNS (tests).
+  `GET /api/webdav` donne `direct` et `directLocal` (adresses `https://…:<port>/dav/`) dès que le serveur tourne, et
+  `directPending` pendant la demande ; `GET /api/webdav/direct` (état complet), `PATCH /api/webdav` (`domain`,
+  `port`), `POST /api/webdav/cert` (nouvelle demande). Les deux noms sont réservés au lecteur réseau
+  (`assertDomainsFree`).
 - Types d'applications (`src/apps/manager.js`) : `bot`, `node`, `static`, `minecraft`, `fivem` (serveurs de jeux :
   `GAME_TYPES`, `isGame`) et `nas` (sans processus : `hasProcess`, ni console, ni démarrage, ni variables, ni
   déploiement). L'interface les présente comme « Serveur de jeu » puis le choix du jeu.

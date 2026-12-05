@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { classifyDisks, cleanLabel } from '../src/disks.js';
+import { classifyDisks, cleanLabel, hiddenDisks } from '../src/disks.js';
 import { handle } from '../deploy/disk.mjs';
 import { startTestPanel, waitFor } from './helpers.js';
 
@@ -62,6 +62,72 @@ test('disques : système protégé, formats, états, nom de montage', () => {
   assert.equal(cleanLabel('Données jeux !'), 'Donnees-jeux');
   assert.equal(cleanLabel('../../etc'), 'etc');
   assert.equal(cleanLabel(''), 'donnees');
+});
+
+// Faux /sys : fichiers (texte) et liens (pilote d'un périphérique PCI)
+function fakeSys(files, links = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'astra-sys-'));
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), `${text}\n`);
+  }
+  for (const [link, target] of Object.entries(links)) {
+    mkdirSync(path.dirname(path.join(root, link)), { recursive: true });
+    symlinkSync(target, path.join(root, link));
+  }
+  return root;
+}
+
+test('disques : capacité nulle montrée, lecteur de cartes vide ignoré, disques cachés (Intel RST, NVMe sans espace)', async (t) => {
+  const tree = machine();
+  tree.blockdevices.push(
+    { name: 'nvme1n1', path: '/dev/nvme1n1', type: 'disk', size: 0, tran: 'nvme', model: 'INTEL MEMPEK1W016GA', rm: false },
+    { name: 'sdf', path: '/dev/sdf', type: 'disk', size: 0, tran: 'usb', model: 'Card Reader', rm: true },
+  );
+  const disks = Object.fromEntries(classifyDisks(tree).map((d) => [d.name, d]));
+  assert.equal(disks.nvme1n1.noCapacity, true);
+  assert.equal(disks.nvme1n1.canFormat, false);
+  assert.equal(disks.sdb.noCapacity, false);
+  assert.equal(disks.sdf, undefined, 'lecteur de cartes vide');
+
+  // Optane caché par le mode RAID (le noyau le compte), SSD NVMe sans espace de stockage, SSD NVMe normal,
+  // contrôleur NVMe sans pilote, contrôleur SATA en AHCI
+  const sys = fakeSys(
+    {
+      'class/nvme/nvme0/model': 'Samsung SSD 980',
+      'class/nvme/nvme0/nvme0n1/size': '1000',
+      'class/nvme/nvme2/model': 'INTEL MEMPEK1W016GA',
+      'class/nvme/nvme2/serial': 'PHBT0000',
+      'class/nvme/nvme2/state': 'live',
+      'bus/pci/devices/0000:00:17.0/class': '0x010400',
+      'bus/pci/devices/0000:00:17.0/vendor': '0x8086',
+      'bus/pci/devices/0000:00:17.0/remapped_nvme': '1',
+      'bus/pci/devices/0000:00:1f.2/class': '0x010601',
+      'bus/pci/devices/0000:00:1f.2/vendor': '0x8086',
+      'bus/pci/devices/0000:00:1f.2/remapped_nvme': '0',
+      'bus/pci/devices/0000:03:00.0/class': '0x010802',
+      'bus/pci/devices/0000:03:00.0/vendor': '0x8086',
+      'bus/pci/devices/0000:04:00.0/class': '0x020000',
+      'bus/pci/devices/0000:04:00.0/vendor': '0x10ec',
+    },
+    {
+      'bus/pci/devices/0000:00:17.0/driver': '../../../bus/pci/drivers/ahci',
+      'bus/pci/devices/0000:00:1f.2/driver': '../../../bus/pci/drivers/ahci',
+    },
+  );
+  process.env.ASTRA_SYSFS = sys;
+  t.after(() => delete process.env.ASTRA_SYSFS);
+  assert.deepEqual(await hiddenDisks(), [
+    { reason: 'no-namespace', name: 'nvme2', path: '/dev/nvme2', kind: 'nvme', model: 'INTEL MEMPEK1W016GA', serial: 'PHBT0000', state: 'live' },
+    { reason: 'rst', pci: '0000:00:17.0', count: 1 },
+    { reason: 'no-driver', pci: '0000:03:00.0', nvme: true },
+  ]);
+  // noyau ancien (pas de compteur) : contrôleur Intel en mode RAID signalé quand même
+  rmSync(path.join(sys, 'bus/pci/devices/0000:00:17.0/remapped_nvme'));
+  assert.deepEqual((await hiddenDisks()).filter((h) => h.pci === '0000:00:17.0'), [{ reason: 'rst-maybe', pci: '0000:00:17.0' }]);
+  // pas de /sys lisible : rien
+  process.env.ASTRA_SYSFS = path.join(sys, 'absent');
+  assert.deepEqual(await hiddenDisks(), []);
 });
 
 test('outil root : formatage (disque entier, partition), montage, refus', async (t) => {

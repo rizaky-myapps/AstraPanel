@@ -21,10 +21,12 @@ export function normalizeDomains(input) {
 
 // Qui utilise ce domaine ? Le panel, le SFTP, une application (ses domaines, ou le sous-domaine web d'un port attitré
 // de serveur de jeu, par exemple txAdmin). null : libre. exceptAppId : l'application qu'on modifie.
-export function domainOwner(store, domain, exceptAppId = null, { exceptSftp = false } = {}) {
+export function domainOwner(store, domain, exceptAppId = null, { exceptSftp = false, exceptWebdav = false } = {}) {
   const { apps, settings } = store.data;
   if (settings.panelDomain && settings.panelDomain === domain) return { kind: 'panel', label: 'le panel' };
   if (!exceptSftp && settings.sftp?.domain && settings.sftp.domain === domain) return { kind: 'sftp', label: 'le SFTP' };
+  // lecteur réseau en accès direct : son domaine et son nom local (local.<domaine>)
+  if (!exceptWebdav && settings.webdav?.domain && (settings.webdav.domain === domain || `local.${settings.webdav.domain}` === domain)) return { kind: 'webdav', label: 'le lecteur réseau' };
   for (const a of apps) {
     if (a.id === exceptAppId) continue;
     if (a.domains?.includes(domain)) return { kind: 'app', app: a, label: `« ${a.name} »` };
@@ -35,9 +37,9 @@ export function domainOwner(store, domain, exceptAppId = null, { exceptSftp = fa
 }
 
 // Un domaine ne peut appartenir qu'à une seule application (ou au panel).
-export function assertDomainsFree(store, domains, exceptAppId = null, { exceptSftp = false } = {}) {
+export function assertDomainsFree(store, domains, exceptAppId = null, { exceptSftp = false, exceptWebdav = false } = {}) {
   for (const domain of domains) {
-    const owner = domainOwner(store, domain, exceptAppId, { exceptSftp });
+    const owner = domainOwner(store, domain, exceptAppId, { exceptSftp, exceptWebdav });
     if (owner) throw new HttpError(409, `Le domaine ${domain} est déjà utilisé par ${owner.label}`);
   }
 }

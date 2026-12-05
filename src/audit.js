@@ -131,7 +131,11 @@ const ACTIONS = {
       label: 'Serveur SFTP modifié',
       detail: list([('enabled' in (c.body || {})) && `SFTP ${onOff(c.body.enabled)}`, c.body?.port && `port ${c.body.port}`, 'host' in (c.body || {}) && `adresse : ${c.body.host || 'celle du navigateur'}`].filter(Boolean)),
     }),
-  'PATCH /api/webdav': (c) => ({ label: c.body?.enabled ? 'Lecteur réseau activé' : 'Lecteur réseau désactivé' }),
+  'PATCH /api/webdav': (c) =>
+    'domain' in (c.body || {}) || 'port' in (c.body || {})
+      ? { label: 'Accès direct du lecteur réseau modifié', detail: list([c.body.domain !== undefined && `domaine : ${c.body.domain || 'aucun'}`, c.body.port && `port ${c.body.port}`].filter(Boolean)) }
+      : { label: c.body?.enabled ? 'Lecteur réseau activé' : 'Lecteur réseau désactivé' },
+  'POST /api/webdav/cert': () => ({ label: 'Certificat du lecteur réseau demandé' }),
   // --- Disques (Stockage)
   'POST /api/disks/format': (c) => ({ label: 'Formatage d’un disque', detail: `${c.body?.device} · nom « ${c.body?.label || 'donnees'} »` }),
   'POST /api/disks/mount': (c) => ({ label: 'Montage d’un disque', detail: c.body?.device }),

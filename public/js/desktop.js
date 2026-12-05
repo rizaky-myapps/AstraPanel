@@ -63,7 +63,7 @@ export function setWindow(nav, params) {
   current = info;
   const title = () => {
     const sub = info && describe(nav, params)?.sub;
-    document.title = info ? `${info.title}${sub ? ` · ${sub}` : ''} — AstraPanel` : 'AstraPanel';
+    document.title = info ? `${info.title}${sub ? ` · ${sub}` : ''} | AstraPanel` : 'AstraPanel';
   };
   title();
   // l'onglet retenu d'une application n'est connu qu'après l'affichage de la page

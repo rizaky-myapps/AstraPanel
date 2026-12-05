@@ -4,6 +4,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { HttpError } from './http/util.js';
 import { bootId, systemInfo } from './system.js';
+import { classifyDisks, hiddenDisks, readLsblk } from './disks.js';
 
 // Unité installée par install.sh : elle lance deploy/reboot.sh en root quand le panel crée data/reboot-request.
 const rebootUnit = () => process.env.ASTRA_REBOOT_UNIT || '/etc/systemd/system/astrapanel-reboot.path';
@@ -31,10 +32,12 @@ export class Hardware {
   }
 
   async info() {
-    const [sys, osRelease, maxFreq] = await Promise.all([
+    const [sys, osRelease, maxFreq, disks, hidden] = await Promise.all([
       systemInfo(this.config.dataDir),
       readText('/etc/os-release'),
       readText('/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq'),
+      readLsblk().then((tree) => classifyDisks(tree), () => []),
+      hiddenDisks().catch(() => []),
     ]);
     return {
       ...sys,
@@ -45,6 +48,9 @@ export class Hardware {
       bootedAt: Date.now() - os.uptime() * 1000,
       bootId: bootId(),
       reboot: { available: this.rebootAvailable, pending: existsSync(this.requestFile) },
+      // tous les disques branchés, y compris ceux que Linux ne voit pas (détail dans Stockage)
+      disks: disks.map((d) => ({ name: d.name, path: d.path, model: d.model, kind: d.kind, size: d.size, system: d.system, noCapacity: d.noCapacity })),
+      hiddenDisks: hidden,
     };
   }
 

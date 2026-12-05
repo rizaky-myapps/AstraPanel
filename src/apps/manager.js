@@ -577,7 +577,7 @@ export class AppManager {
 
   // Ports déjà pris : ceux des applications (et les 15 ports attitrés des serveurs), le panel, le SFTP
   usedPorts(exceptId = null) {
-    const used = new Set([this.config.port, this.store.data.settings.sftp?.port].filter(Boolean));
+    const used = new Set([this.config.port, this.store.data.settings.sftp?.port, this.store.data.settings.webdav?.domain ? this.store.data.settings.webdav.port : null].filter(Boolean));
     for (const a of this.apps) {
       if (a.id === exceptId) continue;
       if (a.port) used.add(a.port);

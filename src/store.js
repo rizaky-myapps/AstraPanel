@@ -11,7 +11,9 @@ const DEFAULT_SETTINGS = {
   // domain : nom de domaine pour s'y connecter depuis Internet (« DNS uniquement » vers la box, port ouvert)
   sftp: { enabled: true, port: 2022, host: '', domain: '' },
   // lecteur réseau (WebDAV) : https://<domaine du panel>/dav/<application>/, sans rien installer sur l'ordinateur
-  webdav: { enabled: true },
+  // domain / port : accès direct depuis Internet en HTTPS (certificat Let's Encrypt), sans la limite de 100 Mo de
+  // Cloudflare ; cert : état du certificat
+  webdav: { enabled: true, domain: '', port: 8443, cert: null },
   // Tunnel Cloudflare : « token » = géré depuis le site Cloudflare, « api » = géré depuis le panel
   tunnel: {
     enabled: false,

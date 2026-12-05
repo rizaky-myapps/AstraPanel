@@ -123,7 +123,7 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
     }
     if (!name) return { status: 'invalid', message: 'Nom de domaine vide' };
     const appId = ctx.query.get('app') || null;
-    const owner = domainOwner(store, name, appId, { exceptSftp: ctx.query.get('for') === 'sftp' });
+    const owner = domainOwner(store, name, appId, { exceptSftp: ctx.query.get('for') === 'sftp', exceptWebdav: ctx.query.get('for') === 'webdav' });
     if (owner && !(ctx.query.get('for') === 'panel' && owner.kind === 'panel')) {
       // le nom d'une application n'est donné qu'à ceux qui y ont accès
       const visible = owner.app ? apps.canAccess(ctx.user, owner.app) : ctx.user.role === 'admin';

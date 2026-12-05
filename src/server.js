@@ -13,6 +13,7 @@ import { Tunnel } from './tunnel.js';
 import { PortManager } from './nat/index.js';
 import { SftpService } from './sftp/index.js';
 import { WebDavService } from './webdav.js';
+import { DirectDav } from './webdav-direct.js';
 import { NasStats } from './nas-stats.js';
 import { TerminalService } from './terminal/index.js';
 import { acceptWebSocket } from './http/ws.js';
@@ -82,16 +83,22 @@ export function createPanel(cfg = config) {
   const hardware = new Hardware({ config: cfg });
   // accès SFTP au dossier de chaque application (démarré avec le panel)
   const sftp = new SftpService({ store, config: cfg, auth, apps, audit, publish, ports, tunnel });
-  ports.onRangeChange = () => sftp.fitPort().catch(() => {});
+  ports.onRangeChange = () => {
+    sftp.fitPort().catch(() => {});
+    directDav.fitPort().catch(() => {});
+  };
   // lecteur réseau (WebDAV) : le dossier d'une application comme un disque sous Windows, macOS ou Linux
   const webdav = new WebDavService({ store, auth, apps, audit, config: cfg });
+  // lecteur réseau en accès direct (HTTPS sur un port de la box, certificat Let's Encrypt)
+  const directDav = new DirectDav({ store, config: cfg, webdav, tunnel, ports, apps, audit, publish });
+  webdav.direct = directDav;
   // NAS : place occupée (mesurée toutes les heures)
   const nasStats = new NasStats({ apps, file: path.join(cfg.dataDir, 'nas-stats.json') });
   // console de la machine (Paramètres → Hardware)
   const terminal = new TerminalService({ config: cfg, audit });
 
   const router = new Router();
-  const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp, webdav, nasStats, terminal, diskJobs: disks };
+  const deps = { store, auth, apps, config: cfg, metrics, appMetrics, tunnel, updater, publish, audit, hardware, ports, sftp, webdav, directDav, nasStats, terminal, diskJobs: disks };
   authRoutes(router, deps);
   accountRoutes(router, deps);
   appRoutes(router, deps);
@@ -204,7 +211,7 @@ export function createPanel(cfg = config) {
     return undefined;
   });
 
-  return { server, store, auth, apps, metrics, appMetrics, tunnel, updater, audit, hardware, ports, sftp, webdav, nasStats, terminal };
+  return { server, store, auth, apps, metrics, appMetrics, tunnel, updater, audit, hardware, ports, sftp, webdav, directDav, nasStats, terminal };
 }
 
 async function main() {
@@ -224,7 +231,7 @@ async function main() {
   }
 
   const panel = createPanel();
-  const { server, store, auth, apps, metrics, appMetrics, tunnel, updater, ports, sftp, nasStats, terminal } = panel;
+  const { server, store, auth, apps, metrics, appMetrics, tunnel, updater, ports, sftp, directDav, nasStats, terminal } = panel;
 
   // Premier lancement depuis le démarrage de la machine ? (sans identifiant connu, on considère un simple redémarrage)
   const currentBoot = bootId();
@@ -256,6 +263,12 @@ async function main() {
     apps.bootstrap({ systemBoot });
     // ports de la box : détection de l'opérateur au premier lancement, puis redirections tenues à jour
     ports.bootstrap();
+    // lecteur réseau en accès direct : serveur HTTPS, puis certificat demandé ou renouvelé
+    directDav
+      .fitPort()
+      .catch(() => {})
+      .then(() => directDav.bootstrap())
+      .catch((err) => console.error(`Lecteur réseau (accès direct) : ${err.message}`));
     // SFTP : démarré, puis placé dans la plage de ports de la box si elle est connue (IPv4 partagée)
     sftp
       .start()
@@ -283,7 +296,7 @@ async function main() {
     terminal.stop();
     updater.stop();
     ports.shutdown();
-    await Promise.all([apps.shutdown(), tunnel.shutdown(), sftp.stop()]);
+    await Promise.all([apps.shutdown(), tunnel.shutdown(), sftp.stop(), directDav.shutdown()]);
     process.exit(0);
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));

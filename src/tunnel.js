@@ -12,6 +12,7 @@ import { HttpError } from './http/util.js';
 import { LogBuffer } from './apps/logs.js';
 import { baseEnv, killGroup, pipeOutput } from './apps/process.js';
 import { compareVersions } from './version.js';
+import { firstLanIpv4 } from './nat/lan.js';
 
 const execFileAsync = promisify(execFile);
 const apiBase = () => process.env.ASTRA_CLOUDFLARE_API || 'https://api.cloudflare.com/client/v4';
@@ -21,6 +22,9 @@ const RELEASES = process.env.ASTRA_CLOUDFLARED_RELEASES || 'https://github.com/c
 const LATEST_CHECK_EVERY = 12 * 3600_000;
 const BINARIES = { arm64: 'cloudflared-linux-arm64', x64: 'cloudflared-linux-amd64', arm: 'cloudflared-linux-arm' };
 const DNS_COMMENT = 'Géré par AstraPanel';
+// domaines « DNS uniquement » (enregistrement A vers la box, ou vers la machine pour le nom local du lecteur réseau),
+// pas transportés par le tunnel
+const DIRECT_KINDS = ['minecraft', 'fivem', 'sftp', 'webdav', 'webdav-local'];
 // Serveurs Minecraft : le tunnel ne transporte que le web. Leur domaine pointe donc directement sur l'adresse IP
 // publique de la box (enregistrement A « DNS uniquement »), plus un enregistrement SRV si le port n'est pas 25565.
 export const MC_DEFAULT_PORT = 25565;
@@ -376,6 +380,20 @@ export class Tunnel {
     return this.zoneOf(this.zoneCache?.list || [], hostname)?.name || hostname.split('.').slice(-2).join('.');
   }
 
+  // Enregistrement TXT (validation d'un certificat Let's Encrypt, défi dns-01) : créé puis retiré
+  async setTxt(name, value) {
+    const zone = this.zoneOf(await this.cachedZones(), name);
+    if (!zone) throw new Error(`domaine absent du compte Cloudflare (${name})`);
+    await this.api('POST', `/zones/${zone.id}/dns_records`, { type: 'TXT', name, content: value, ttl: 60, comment: DNS_COMMENT });
+  }
+
+  async removeTxt(name, value) {
+    const zone = this.zoneOf(await this.cachedZones(), name);
+    if (!zone) return;
+    const records = await this.api('GET', `/zones/${zone.id}/dns_records?type=TXT&name=${encodeURIComponent(name)}&per_page=50`);
+    for (const r of records) if (r.comment === DNS_COMMENT && String(r.content).replace(/^"|"$/g, '') === value) await this.api('DELETE', `/zones/${zone.id}/dns_records/${r.id}`);
+  }
+
   // Ce domaine peut-il être publié ? Zone du compte, enregistrement DNS qui existe déjà (pas créé par le panel).
   // null : pas de compte Cloudflare relié (rien à vérifier chez Cloudflare).
   async checkDomain(hostname) {
@@ -441,7 +459,7 @@ export class Tunnel {
       const hostname = hostnameOf(domain);
       if (seen.has(hostname)) return;
       seen.add(hostname);
-      const service = kind === 'minecraft' || kind === 'fivem' || kind === 'sftp' ? `${kind}://${hostname}:${port}` : `http://localhost:${port}`;
+      const service = DIRECT_KINDS.includes(kind) ? `${kind}://${hostname}:${port}` : `http://localhost:${port}`;
       routes.push({ hostname, service, label, kind, port });
     };
     if (settings.panelDomain) add(settings.panelDomain, this.config.port, 'Panel AstraPanel');
@@ -452,6 +470,12 @@ export class Tunnel {
     for (const app of apps) for (const x of app.extraPorts || []) if (x.web) add(x.web, x.port, `${app.name} · ${x.label || `port ${x.port}`}`);
     // SFTP du panel : comme un serveur de jeux, son domaine pointe directement sur la box (le tunnel ne le transporte pas)
     if (settings.sftp?.enabled && settings.sftp.domain) add(settings.sftp.domain, settings.sftp.port, 'SFTP du panel', 'sftp');
+    // lecteur réseau en accès direct (HTTPS sur un port de la box, sans la limite de 100 Mo de Cloudflare)
+    // + local.<domaine> vers l'adresse de la machine sur le réseau local : chez soi, sans passer par la box
+    if (settings.webdav?.enabled && settings.webdav.domain) {
+      add(settings.webdav.domain, settings.webdav.port, 'Lecteur réseau du panel', 'webdav');
+      add(`local.${settings.webdav.domain}`, settings.webdav.port, 'Lecteur réseau du panel (réseau local)', 'webdav-local');
+    }
     return routes;
   }
 
@@ -469,7 +493,7 @@ export class Tunnel {
     if (!tunnelReady && !dnsReady) return { ok: true, skipped: true };
     const all = this.desiredRoutes();
     // serveurs de jeux et SFTP : « DNS uniquement » vers l'adresse IP publique de la box
-    const dnsOnly = (r) => r.kind === 'minecraft' || r.kind === 'fivem' || r.kind === 'sftp';
+    const dnsOnly = (r) => DIRECT_KINDS.includes(r.kind);
     const routes = all.filter((r) => !dnsOnly(r));
     const mcRoutes = all.filter(dnsOnly);
     const target = `${api.tunnelId}.cfargotunnel.com`;
@@ -586,11 +610,18 @@ export class Tunnel {
           Object.assign(route, { status: 'conflict', message: `Un enregistrement DNS existe déjà (${desc})` });
           continue;
         }
-        const record = { type: 'A', name: route.hostname, content: ip, proxied: false, ttl: 300, comment: DNS_COMMENT };
+        // nom local du lecteur réseau : vers l'adresse de la machine sur le réseau local (pas la box)
+        const target = route.kind === 'webdav-local' ? firstLanIpv4() : ip;
+        if (!target) {
+          Object.assign(route, { status: 'error', message: 'Adresse de la machine sur le réseau local introuvable' });
+          continue;
+        }
+        if (route.kind === 'webdav-local') this.lanIp = target;
+        const record = { type: 'A', name: route.hostname, content: target, proxied: false, ttl: 300, comment: DNS_COMMENT };
         if (!mine) await this.api('POST', `/zones/${zone.id}/dns_records`, record);
-        else if (mine.content !== ip || mine.proxied) {
+        else if (mine.content !== target || mine.proxied) {
           await this.api('PUT', `/zones/${zone.id}/dns_records/${mine.id}`, record);
-          this.log.system(`${route.hostname} : adresse IP publique mise à jour (${mine.content} → ${ip})`);
+          this.log.system(`${route.hostname} : adresse IP mise à jour (${mine.content} → ${target})`);
         }
         // SRV (serveurs de jeux) : les joueurs tapent seulement le domaine, même si le port n'est pas celui de Minecraft
         const srvName = `_minecraft._tcp.${route.hostname}`;
@@ -607,7 +638,7 @@ export class Tunnel {
             comment: DNS_COMMENT,
           });
         }
-        Object.assign(route, { status: 'ok', ip, message: `DNS uniquement → ${ip}${wantSrv ? `, port ${route.port} (SRV)` : ''}` });
+        Object.assign(route, { status: 'ok', ip: target, message: `DNS uniquement → ${target}${wantSrv ? `, port ${route.port} (SRV)` : ''}` });
       } catch (err) {
         Object.assign(route, { status: 'error', message: err.message });
       }
@@ -631,7 +662,14 @@ export class Tunnel {
   // Box à adresse IP dynamique : si l'adresse publique change, les domaines Minecraft suivent.
   async watchPublicIp() {
     const { mode, api } = this.settings;
-    if (mode !== 'api' || !api.apiToken || !this.desiredRoutes().some((r) => r.kind === 'minecraft' || r.kind === 'fivem' || r.kind === 'sftp')) return;
+    const routes = this.desiredRoutes();
+    if (mode !== 'api' || !api.apiToken || !routes.some((r) => DIRECT_KINDS.includes(r.kind))) return;
+    // lecteur réseau : son nom local suit l'adresse de la machine sur le réseau local
+    const lan = routes.some((r) => r.kind === 'webdav-local') ? firstLanIpv4() : null;
+    if (lan && this.lanIp && lan !== this.lanIp) {
+      this.log.system(`Adresse de la machine sur le réseau local changée (${this.lanIp} → ${lan}) : mise à jour du lecteur réseau`);
+      await this.sync();
+    }
     let ip;
     try {
       ip = await publicIp();

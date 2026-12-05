@@ -1171,12 +1171,15 @@ async function tunnelTab(el, page) {
               ? status.routes.map((r) => {
                   const s = synced.get(r.hostname);
                   const [cls, label] = s ? STATUS[s.status] || ['', s.status] : ['', 'À synchroniser'];
-                  const sftpRoute = r.kind === 'sftp';
-                  const mc = r.kind === 'minecraft' || sftpRoute; // « DNS uniquement », vers la box
+                  const sftpRoute = r.kind === 'sftp' || r.kind === 'webdav';
+                  const davLocal = r.kind === 'webdav-local'; // nom local du lecteur réseau : vers la machine
+                  const mc = r.kind === 'minecraft' || r.kind === 'fivem' || sftpRoute || davLocal; // « DNS uniquement »
                   return html`<tr>
                     <td>${mc ? html`<b>${r.hostname}</b>` : html`<a href="https://${r.hostname}" target="_blank" rel="noopener">${r.hostname}</a>`}<div class="hint">${r.label}</div></td>
-                    <td class="hide-sm">${sftpRoute
-                      ? html`<span class="route-mc">${icon('server')} SFTP ${tip(html`Le tunnel ne transporte pas le SFTP : le domaine pointe directement sur l'adresse IP publique de la box (enregistrement A « DNS uniquement », tenu à jour si elle change). Le port TCP ${r.port} doit aussi être ouvert dans la box, vers cette machine : onglet <b>Gestion de PORT</b>.`)}</span><div class="hint">DNS uniquement · port ${r.port}</div>`
+                    <td class="hide-sm">${davLocal
+                      ? html`<span class="route-mc">${icon('disk')} Lecteur réseau ${tip('Nom pour le lecteur réseau chez soi : il pointe directement sur l’adresse de cette machine sur le réseau local (enregistrement A « DNS uniquement », tenu à jour si elle change). Rien à ouvrir dans la box.')}</span><div class="hint">DNS uniquement · réseau local${s?.ip ? ` · ${s.ip}` : ''}</div>`
+                      : sftpRoute
+                      ? html`<span class="route-mc">${icon(r.kind === 'webdav' ? 'disk' : 'server')} ${r.kind === 'webdav' ? 'Lecteur réseau' : 'SFTP'} ${tip(html`${r.kind === 'webdav' ? 'Le lecteur réseau en accès direct ne passe pas par le tunnel (pas de limite de 100 Mo) : ' : 'Le tunnel ne transporte pas le SFTP : '}le domaine pointe directement sur l'adresse IP publique de la box (enregistrement A « DNS uniquement », tenu à jour si elle change). Le port TCP ${r.port} doit aussi être ouvert dans la box, vers cette machine : onglet <b>Gestion de PORT</b>.`)}</span><div class="hint">DNS uniquement · port ${r.port}</div>`
                       : mc
                       ? html`<span class="route-mc">${icon('cube')} Minecraft ${tip(html`Le tunnel ne transporte pas Minecraft : le domaine pointe directement sur l'adresse IP publique de la box (enregistrement A « DNS uniquement », tenu à jour si elle change)${r.port !== 25565 ? html`, plus un enregistrement SRV pour le port ${r.port}` : ''}. Le port TCP ${r.port} doit aussi être ouvert dans la box, vers cette machine : onglet <b>Gestion de PORT</b>.`)}</span><div class="hint">DNS uniquement · port ${r.port}</div>`
                       : html`<code>${r.service}</code>`}</td>
@@ -1358,6 +1361,46 @@ function sftpRemote(sftp) {
   </ul>`;
 }
 
+// Lecteur réseau en accès direct (HTTPS, certificat Let's Encrypt) : <domaine> par la box depuis Internet,
+// local.<domaine> directement vers la machine chez soi. Domaine, port, état
+function directDavHTML(d) {
+  const CERT = { ok: ['st-running', 'Let’s Encrypt'], pending: ['st-restarting', 'Demande en cours…'], error: ['st-crashed', 'Erreur'] };
+  const [cCls, cLabel] = d.issuing ? CERT.pending : CERT[d.cert?.status] || ['', 'En attente'];
+  return html`<form id="dav-direct-form" class="dav-direct">
+    <div class="form-grid">
+      <div class="field full">
+        <label>Accès direct (HTTPS) <span class="faint">(optionnel)</span> ${tip(html`Un domaine, par exemple <code>disque.mondomaine.fr</code> : le lecteur réseau passe alors sans Cloudflare, donc <b>sans la limite de 100 Mo par fichier</b>.<br />
+          Chez vous : <code>https://local.disque.mondomaine.fr:port/dav/…</code>, un nom qui pointe directement sur la machine (son adresse sur le réseau local).<br />
+          Depuis Internet : <code>https://disque.mondomaine.fr:port/dav/…</code>, comme le SFTP (domaine vers la box, port ouvert dans la box).<br />
+          Le panel crée ces noms chez Cloudflare, puis obtient et renouvelle tout seul un certificat HTTPS gratuit (Let’s Encrypt, dont vous acceptez les conditions d’utilisation), validé par un enregistrement DNS : le tunnel doit être en mode « Géré depuis le panel ».`)}</label>
+        ${domainPickerHTML(d.domain, { placeholder: 'disque', max: 1, kind: 'dns', forWhat: 'webdav' })}
+      </div>
+      <div class="field">
+        <label for="dav-port">Port ${d.range ? tip(`Votre box (IPv4 partagée) n’ouvre que les ports ${d.range[0]} à ${d.range[1]} : le port du lecteur réseau en fait partie.`) : ''}</label>
+        <input id="dav-port" type="number" name="port" value="${d.port}" min="${d.range ? d.range[0] : 1024}" max="${d.range ? d.range[1] : 65535}" />
+      </div>
+    </div>
+    ${d.domain && !d.canIssue ? html`<div class="alert warn">${icon('alert')}<div>Le certificat HTTPS se demande par le DNS de Cloudflare : passez le tunnel en mode « Géré depuis le panel » (<a href="/settings/tunnel">Tunnel Cloudflare</a>).</div></div>` : ''}
+    ${d.domain
+      ? html`${sftpRemote(d)}
+          <ul class="sftp-remote">
+            <li>${icon('monitor')} <b>Chez vous</b> ${d.localDns?.status === 'ok'
+              ? html`<span class="badge st-running">OK</span><span class="hint"><code>local.${d.domain}</code> → ${d.localDns.ip}</span>`
+              : d.localDns?.status
+                ? html`<span class="badge st-crashed">Erreur</span><span class="hint">${d.localDns.message}</span>`
+                : html`<span class="badge">À synchroniser</span>`}</li>
+            <li>${icon('lock')} <b>Certificat</b> <span class="badge ${cCls}">${cLabel}</span>${d.cert?.status === 'ok' && d.cert.validTo ? html`<span class="hint">valable jusqu’au ${formatDate(d.cert.validTo)}, renouvelé tout seul</span>` : ''}${d.cert?.status === 'error' && !d.issuing ? html`<span class="hint text-err">${d.cert.error}</span>` : ''}</li>
+            <li>${icon('server')} <b>Serveur</b> ${d.running ? html`<span class="badge st-running">En marche · port ${d.port}</span>` : d.error ? html`<span class="badge st-crashed">Arrêté</span><span class="hint text-err">${d.error}</span>` : html`<span class="badge plain">En attente du certificat</span>`}</li>
+          </ul>`
+      : ''}
+    <div class="row dav-direct-actions">
+      <span class="spacer"></span>
+      ${d.domain && d.canIssue && !d.issuing ? html`<button type="button" class="btn btn-ghost btn-sm" data-dav-cert>${icon('refresh')} Redemander le certificat</button>` : ''}
+      <button class="btn btn-sm" type="submit">${icon('save')} Enregistrer</button>
+    </div>
+  </form>`;
+}
+
 // Emplacement des dossiers des applications, par type (Paramètres → Général)
 const APP_GROUPS_DIRS = [
   { id: 'bots', label: 'Bots', icon: 'bot', types: ['bot'] },
@@ -1367,7 +1410,7 @@ const APP_GROUPS_DIRS = [
 ];
 
 async function generalTab(el, page) {
-  const [{ settings, panel, locations }, sftp, webdav] = await Promise.all([api.get('/settings'), api.get('/sftp'), api.get('/webdav')]);
+  const [{ settings, panel, locations }, sftp, webdav, direct] = await Promise.all([api.get('/settings'), api.get('/sftp'), api.get('/webdav'), api.get('/webdav/direct').catch(() => null)]);
   if (!page.active) return;
   const locLabel = (l) => `${l.label}${l.free ? ` · ${formatBytes(l.free)} libres` : ''}`;
   setHTML(
@@ -1450,9 +1493,10 @@ async function generalTab(el, page) {
         <div class="card-body">
           ${!webdav.enabled
             ? html`<span class="badge plain">Désactivé</span>`
-            : webdav.url
-              ? html`<div class="sftp-state"><span class="badge st-running">Activé</span><code>${webdav.url}&lt;application&gt;/</code></div>`
-              : html`<div class="alert warn">${icon('alert')}<div>Windows exige le HTTPS : réglez le <b>Domaine du panel</b> (ci-dessus), publié par le <a href="/settings/tunnel">tunnel Cloudflare</a>.</div></div>`}
+            : webdav.url || webdav.direct
+              ? html`<div class="sftp-state"><span class="badge st-running">Activé</span><code>${webdav.direct || webdav.url}&lt;application&gt;/</code></div>`
+              : html`<div class="alert warn">${icon('alert')}<div>Windows exige le HTTPS : réglez le <b>Domaine du panel</b> (ci-dessus), publié par le <a href="/settings/tunnel">tunnel Cloudflare</a>, ou l’accès direct ci-dessous.</div></div>`}
+          ${webdav.enabled && direct ? directDavHTML(direct) : ''}
         </div>
       </div>
 
@@ -1505,6 +1549,30 @@ async function generalTab(el, page) {
       })
       .catch((err) => toast(err.message, 'err')),
   );
+  // lecteur réseau en accès direct : domaine, port ; certificat redemandé ; état suivi pendant la demande
+  const davForm = $('#dav-direct-form', el);
+  if (davForm) {
+    mountDomainPicker($('.domain-picker', davForm));
+    davForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('[type=submit]', davForm), async () => {
+        const result = await api.patch('/webdav', { domain: davForm.domains.value, port: Number(davForm.port.value) });
+        if (routingWarnings(result)) toast(result.directStatus?.domain ? 'Accès direct enregistré : demande du certificat…' : 'Accès direct retiré');
+        generalTab(el, page);
+      });
+    });
+    $('[data-dav-cert]', davForm)?.addEventListener('click', (e) =>
+      withBusy(e.currentTarget, async () => {
+        await api.post('/webdav/cert', {});
+        toast('Demande du certificat lancée');
+        generalTab(el, page);
+      }),
+    );
+    if (direct?.issuing || direct?.cert?.status === 'pending') {
+      const t = setTimeout(() => page.active && el.isConnected && generalTab(el, page), 5000);
+      page.onCleanup(() => clearTimeout(t));
+    }
+  }
   mountDomainPicker($('#sftp-form .domain-picker', el));
   $('#sftp-form', el).addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1667,7 +1735,7 @@ async function portsTab(el, page) {
     return routes.filter((r) => r.kind !== 'extra').map((r) => {
       const [cls, label] = PORT_STATUS[r.status] || ['', r.status];
       const game = r.kind === 'game';
-      const sftpRow = r.kind === 'sftp';
+      const sftpRow = r.kind === 'sftp' || r.kind === 'webdav';
       const gameApp = game ? state.apps.find((a) => a.id === r.appId) : null;
       const extras = game ? extrasOf(r.appId) : [];
       const opened = extras.filter((x) => x.open).length;
@@ -1678,7 +1746,7 @@ async function portsTab(el, page) {
       return html`<tr>
         <td>
           <span class="port-name">${icon(game ? (gameApp?.type === 'fivem' ? 'car' : 'cube') : sftpRow ? 'server' : 'link')}<b>${r.label}</b></span>
-          <div class="hint">${game ? (gameApp?.type === 'fivem' ? 'Serveur FiveM' : 'Serveur Minecraft') : sftpRow ? 'Accès aux fichiers (domaine réglé)' : 'Ajouté à la main'}</div>
+          <div class="hint">${game ? (gameApp?.type === 'fivem' ? 'Serveur FiveM' : 'Serveur Minecraft') : r.kind === 'webdav' ? 'Lecteur réseau en accès direct (HTTPS)' : sftpRow ? 'Accès aux fichiers (domaine réglé)' : 'Ajouté à la main'}</div>
         </td>
         <td class="hide-sm">${PROTO_LABEL[r.proto] || r.proto}</td>
         <td><b>${r.port}</b></td>
@@ -1693,7 +1761,7 @@ async function portsTab(el, page) {
           ${game
             ? html`<span title="${r.open ? 'Fermer de force (l’utilisateur ne pourra plus le rouvrir)' : 'Ouvrir sur Internet'}">${toggle(`extra-${r.appId}-${r.port}`, r.open, { sm: true, label: `Ouvrir ${r.label} sur Internet` })}</span>`
             : sftpRow
-            ? html`<span title="${r.open ? 'Fermer sur Internet' : 'Ouvrir sur Internet'}">${toggle('open-sftp', r.open, { sm: true, label: `Ouvrir ${r.label} sur Internet` })}</span>`
+            ? html`<span title="${r.open ? 'Fermer sur Internet' : 'Ouvrir sur Internet'}">${toggle(`open-${r.kind}`, r.open, { sm: true, label: `Ouvrir ${r.label} sur Internet` })}</span>`
             : html`<button class="btn btn-ghost btn-sm btn-icon" data-del-rule="${r.ruleId}" title="Retirer cette redirection" aria-label="Retirer ${r.label}">${icon('trash')}</button>`}
         </td>
       </tr>${extrasHTML}`;
@@ -1905,6 +1973,23 @@ async function portsTab(el, page) {
 }
 
 // ---- Hardware ---------------------------------------------------------------------------
+// Tous les disques branchés (onglet Hardware), y compris ceux que Linux ne voit pas ; le détail est dans Stockage
+const HW_KIND = { usb: 'Disque USB', sd: 'Carte SD', nvme: 'SSD NVMe', ssd: 'SSD', hdd: 'Disque dur', virtual: 'Disque virtuel' };
+function hwDisks(info) {
+  const hidden = info.hiddenDisks || [];
+  const rst = hidden.filter((h) => h.reason === 'rst').reduce((n, h) => n + h.count, 0);
+  const lines = [
+    ...(info.disks || []).map(
+      (d) => html`<div class="hw-disk">${d.model || HW_KIND[d.kind] || d.name} <span class="muted">· ${d.model ? `${HW_KIND[d.kind] || 'Disque'} · ` : ''}${d.noCapacity ? 'capacité nulle' : formatBytes(d.size)}${d.system ? ' · système' : ''}</span></div>`,
+    ),
+    ...hidden.filter((h) => h.reason === 'no-namespace').map((h) => html`<div class="hw-disk">${h.model || 'SSD NVMe'} <span class="text-warn">· sans espace de stockage</span></div>`),
+    ...(rst ? [html`<div class="hw-disk text-warn">${rst > 1 ? `${rst} SSD NVMe cachés` : 'Un SSD NVMe caché'} par le mode RAID du BIOS</div>`] : []),
+    ...(!rst && hidden.some((h) => h.reason === 'rst-maybe') ? [html`<div class="hw-disk text-warn">Mode RAID du BIOS : un SSD NVMe peut être caché</div>`] : []),
+    ...hidden.filter((h) => h.reason === 'no-driver').map((h) => html`<div class="hw-disk text-warn">Contrôleur de stockage sans pilote (${h.pci})</div>`),
+  ];
+  return html`${lines.length ? lines : html`<span class="muted">Aucun</span>`}<a class="hw-disk-link" href="/storage">${icon('disk')} Stockage</a>`;
+}
+
 async function hardwareTab(el, page) {
   let info = await api.get('/hardware');
   if (!page.active) return;
@@ -1954,6 +2039,7 @@ async function hardwareTab(el, page) {
             <tr><td class="muted">Processeur</td><td>${[info.cpuModel, `${info.cpus} cœurs`, info.cpuMaxMHz ? `${(info.cpuMaxMHz / 1000).toLocaleString('fr-FR')} GHz max.` : ''].filter(Boolean).join(' · ')}</td></tr>
             <tr><td class="muted">Mémoire vive</td><td>${formatBytes(info.memory?.total)} <span class="muted">· ${formatBytes(info.memory?.available)} disponibles</span></td></tr>
             <tr><td class="muted">Stockage du panel</td><td>${info.disk ? html`${formatBytes(info.disk.total)} <span class="muted">· ${formatBytes(info.disk.free)} libres</span>` : '—'}</td></tr>
+            <tr><td class="muted">Disques</td><td>${hwDisks(info)}</td></tr>
             <tr><td class="muted">Température</td><td>${info.temperature != null ? `${info.temperature.toFixed(1).replace('.', ',')} °C` : html`<span class="muted">Capteur indisponible</span>`}${info.fan != null ? html` <span class="muted">· ventilateur ${info.fan.toLocaleString('fr-FR')} tr/min</span>` : ''}</td></tr>
             ${info.throttling ? html`<tr><td class="muted">Alimentation</td><td>${power()}</td></tr>` : ''}
             <tr><td class="muted">Système</td><td>${info.os} <span class="muted">· noyau ${info.kernel} · ${info.arch}</span></td></tr>
@@ -2064,12 +2150,34 @@ async function shellTab(el, page) {
     });
   }
 
+  // La page ne défile pas : le terminal prend exactement la hauteur qui reste dans la fenêtre (seul lui défile). Sur un
+  // écran trop petit, il garde une hauteur minimale et la page défile.
+  const host = $('.term-host', card);
+  const scroller = el.closest('.window-body');
+  const MIN_HEIGHT = 160;
+  const fitHeight = () => {
+    if (!scroller || !host.isConnected) return;
+    scroller.scrollTop = 0;
+    const padBottom = parseFloat(getComputedStyle(scroller).paddingBottom) || 0;
+    const bottom = scroller.getBoundingClientRect().top + scroller.clientTop + scroller.clientHeight - padBottom;
+    const hostBox = host.getBoundingClientRect();
+    const below = card.getBoundingClientRect().bottom - hostBox.bottom; // bordure de la carte
+    const h = Math.floor(bottom - hostBox.top - below);
+    host.style.height = `${Math.max(MIN_HEIGHT, h)}px`;
+    scroller.classList.toggle('no-scroll', h >= MIN_HEIGHT);
+  };
+  const sizer = scroller ? new ResizeObserver(fitHeight) : null;
+  sizer?.observe(scroller);
+  fitHeight();
+
   connectBtn.addEventListener('click', connect);
   page.onCleanup(() => {
     const sock = ws;
     ws = null;
     sock?.close(1000, 'fin');
     term.dispose();
+    sizer?.disconnect();
+    scroller?.classList.remove('no-scroll');
   });
   setState('off');
   // ouvert tout de suite, à la taille de la zone du terminal

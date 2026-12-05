@@ -86,7 +86,56 @@ function appTags(disk) {
     .filter((x) => x.n)
     .map(({ g, n }) => html`<span class="badge app-tag tag-${g.id}" title="${n} application${n > 1 ? 's' : ''} : ${g.label.toLowerCase()}">${icon(g.icon)} ${g.label} · ${n}</span>`);
 }
-const needsFormat = (disk) => disk.blank || disk.partitions.some((p) => p.state === 'empty' || p.state === 'foreign' || p.state === 'mounted-foreign');
+const needsFormat = (disk) => !disk.noCapacity && (disk.blank || disk.partitions.some((p) => p.state === 'empty' || p.state === 'foreign' || p.state === 'mounted-foreign'));
+
+// Disques branchés que Linux ne voit pas, ou sans espace de stockage (lus dans /sys par le panel)
+const BIOS_STEPS = html`<ol class="guide">
+  <li>Redémarrez la machine et entrez dans le BIOS (touche <kbd>Suppr</kbd>, <kbd>F2</kbd> ou <kbd>F10</kbd> au démarrage).</li>
+  <li>Dans la partie stockage (<b>SATA Configuration</b>, <b>Storage</b>), passez <b>SATA Mode</b> de <b>RAID</b> / <b>Intel RST</b> à <b>AHCI</b>.</li>
+  <li>Si une option <b>Intel Optane</b> ou <b>PCIe Storage Dev on Port… : Remapped</b> existe, désactivez-la.</li>
+  <li>Enregistrez et redémarrez : le disque apparaît ici, prêt à être formaté.</li>
+</ol>`;
+function hiddenAlerts(hidden) {
+  const out = [];
+  const rst = hidden.filter((h) => h.reason === 'rst');
+  const count = rst.reduce((n, h) => n + h.count, 0);
+  if (count) {
+    out.push(html`<div class="alert warn disk-hidden">${icon('alert')}<div>
+      <b>${count > 1 ? `${count} SSD NVMe sont cachés` : 'Un SSD NVMe est caché'} par le BIOS</b> (Intel Optane…) : le contrôleur de stockage est en mode RAID (Intel RST), Linux ne ${count > 1 ? 'les' : 'le'} voit pas.
+      ${tip('Passer en AHCI est sans risque pour Linux, sauf si le disque système fait partie d’un volume RAID Intel (rare) : dans ce cas, ne changez rien.')}
+      ${BIOS_STEPS}</div></div>`);
+  } else if (hidden.some((h) => h.reason === 'rst-maybe')) {
+    out.push(html`<div class="alert warn disk-hidden">${icon('alert')}<div>
+      <b>Le contrôleur de stockage est en mode RAID (Intel RST)</b> : un SSD NVMe (Intel Optane…) peut y être caché, Linux ne le voit pas.
+      ${tip('Passer en AHCI est sans risque pour Linux, sauf si le disque système fait partie d’un volume RAID Intel (rare) : dans ce cas, ne changez rien.')}
+      ${BIOS_STEPS}</div></div>`);
+  }
+  for (const h of hidden.filter((x) => x.reason === 'no-driver')) {
+    out.push(html`<div class="alert warn disk-hidden">${icon('alert')}<div><b>Contrôleur de stockage sans pilote</b> (<span class="mono">${h.pci}</span>) : les disques branchés dessus sont invisibles.
+      ${tip(h.nvme ? 'Contrôleur NVMe que Linux n’a pas pris en charge : mettez le système à jour, ou essayez un autre emplacement M.2.' : 'Contrôleur Intel VMD : désactivez « VMD » dans le BIOS (partie stockage), ou mettez le système à jour.')}</div></div>`);
+  }
+  return out;
+}
+// SSD NVMe qui répond mais n'a aucun espace de stockage : montré comme un disque, à réparer dans le Shell
+function noNamespaceCard(h) {
+  return html`<div class="card disk-card disk-card-off" title="${h.path}">
+    <div class="disk-card-head">
+      <span class="disk-icon kind-nvme">${icon('disk')}</span>
+      <div class="disk-card-name"><b class="truncate">${h.model || 'SSD NVMe'}</b><span class="hint">SSD NVMe · <span class="mono">${h.path}</span></span></div>
+    </div>
+    <div class="disk-card-size">—</div>
+    <div class="bar"><i style="width:0"></i></div><div class="hint">Aucun espace de stockage</div>
+    <div class="disk-badges">
+      <span class="badge st-crashed">Sans espace de stockage</span>
+      ${tip(html`Le SSD répond mais n’a plus d’espace de stockage (« namespace » NVMe), souvent après une réinitialisation. Pour le recréer, dans <a href="/settings/shell">Paramètres → Shell</a> :<br />
+        1. <code>sudo apt install nvme-cli</code><br />
+        2. <code>sudo nvme id-ctrl ${h.path} | grep -E "tnvmcap|cntlid"</code><br />
+        3. <code>sudo nvme create-ns ${h.path} --nsze=N --ncap=N --flbas=0</code>, avec N = tnvmcap ÷ 512<br />
+        4. <code>sudo nvme attach-ns ${h.path} -n 1 -c CNTLID</code><br />
+        5. <code>sudo nvme ns-rescan ${h.path}</code> : le disque apparaît, à formater.`)}
+    </div>
+  </div>`;
+}
 const diskTitle = (disk) => disk.model || KIND[disk.kind]?.[1] || disk.name;
 
 export async function renderStorage(view, page, param) {
@@ -147,16 +196,20 @@ async function disksView(root, page) {
         actions: html`<a class="btn btn-sm" href="/storage/" data-apps-dir>${icon('folder')} Dossier des applications</a>`,
       })}
       <div id="disk-job"></div>
+      <div id="disk-hidden"></div>
       <div class="disk-grid" id="disks"><div class="card stat"><div class="spinner sm"></div></div></div>`,
   );
   const load = async () => {
     const info = await api.get('/disks');
     if (!page.active) return;
     $('[data-apps-dir]', root).setAttribute('href', storageHref(info.appsDir));
+    const hidden = info.hidden || [];
+    setHTML($('#disk-hidden', root), hiddenAlerts(hidden));
+    const offCards = hidden.filter((h) => h.reason === 'no-namespace').map(noNamespaceCard);
     setHTML(
       $('#disks', root),
-      info.disks.length
-        ? info.disks.map((d) => {
+      info.disks.length || offCards.length
+        ? [...info.disks.map((d) => {
             const [ic, kindLabel] = KIND[d.kind] || KIND.hdd;
             const usage = diskUsage(d);
 
@@ -169,12 +222,13 @@ async function disksView(root, page) {
               ${usage ? html`${usageBar(usage.used / usage.total)}<div class="hint">${formatBytes(usage.used)} utilisés sur ${formatBytes(usage.total)}</div>` : html`<div class="bar"><i style="width:0"></i></div><div class="hint">${d.partitions.length ? 'Rien de monté' : 'Aucune partition'}</div>`}
               <div class="disk-badges">
                 ${d.system ? html`<span class="badge st-busy">Système</span>` : ''}
+                ${d.noCapacity ? html`<span class="badge st-crashed">Capacité nulle</span>${tip('Le disque répond mais annonce une capacité nulle : disque verrouillé (mot de passe du BIOS), espace de stockage NVMe vide ou disque défaillant.')}` : ''}
                 ${needsFormat(d) && !d.system ? html`<span class="badge st-restarting">À formater</span>` : ''}
                 ${appTags(d)}
                 <span class="badge plain">${d.partitions.length} partition${d.partitions.length > 1 ? 's' : ''}</span>
               </div>
             </div>`;
-          })
+          }), ...offCards]
         : html`<div class="card empty"><div class="app-icon lg">${icon('disk')}</div><h2>Aucun disque trouvé</h2></div>`,
     );
   };

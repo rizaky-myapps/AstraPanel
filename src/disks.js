@@ -1,5 +1,6 @@
+import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir, readlink } from 'node:fs/promises';
 
 // Disques de la machine, lus avec lsblk (sans privilèges). Ce module est aussi utilisé par l'outil root
 // deploy/disk.mjs (formatage, montage) : la même règle décide de ce qui peut être formaté.
@@ -89,7 +90,11 @@ function classifyVolume(v) {
 export function classifyDisks(tree, { allowLoop = false } = {}) {
   const out = [];
   for (const d of tree.blockdevices || []) {
-    if ((IGNORED_TYPES.has(d.type) && !(allowLoop && d.type === 'loop')) || IGNORED_NAMES.test(d.name) || !num(d.size)) continue;
+    if ((IGNORED_TYPES.has(d.type) && !(allowLoop && d.type === 'loop')) || IGNORED_NAMES.test(d.name)) continue;
+    // capacité nulle : lecteur de cartes vide (amovible), ignoré ; un autre disque est montré, inutilisable
+    // (disque verrouillé, espace de stockage NVMe vide…)
+    const empty = !num(d.size);
+    if (empty && bool(d.rm)) continue;
     const parts = d.children?.length ? d.children.map(classifyVolume) : d.fstype || mountsOf(d).length ? [classifyVolume({ ...d, children: [] })] : [];
     const system = parts.some((p) => p.system) || mountsOf(d).some(isSystemMount);
     out.push({
@@ -106,7 +111,9 @@ export function classifyDisks(tree, { allowLoop = false } = {}) {
       // disque sans table de partitions ni système de fichiers : à formater en entier
       blank: !d.children?.length && !d.fstype && !mountsOf(d).length,
       wholeDiskFs: !d.children?.length && Boolean(d.fstype),
-      canFormat: !system && !bool(d.ro),
+      canFormat: !system && !bool(d.ro) && !empty,
+      // capacité nulle : le disque répond mais rien n'y est utilisable
+      noCapacity: empty,
       partitions: parts,
     });
   }
@@ -132,4 +139,46 @@ export function cleanLabel(label) {
     .replace(/^-+|-+$/g, '')
     .slice(0, 16);
   return clean || 'donnees';
+}
+
+// ---- Disques que lsblk ne montre pas ------------------------------------------------------------------------------
+// Lus dans /sys (sans privilèges). ASTRA_SYSFS : autre racine (tests).
+//  - « rst » : contrôleur SATA Intel en mode RAID (Intel RST / Optane) qui cache des SSD NVMe à Linux (le noyau les
+//    compte dans remapped_nvme ; sans ce fichier, noyau ancien : « rst-maybe ») ;
+//  - « no-namespace » : SSD NVMe qui répond mais n'a aucun espace de stockage (namespace), par exemple après une
+//    réinitialisation : aucun /dev/nvmeXnY ;
+//  - « no-driver » : contrôleur NVMe (ou Intel VMD) sans pilote chargé : ses disques sont invisibles.
+const sysRoot = () => process.env.ASTRA_SYSFS || '/sys';
+const readSys = (file) => readFile(file, 'utf8').then((v) => v.trim(), () => null);
+const INTEL = '0x8086';
+
+export async function hiddenDisks() {
+  const out = [];
+  const sys = sysRoot();
+  // SSD NVMe sans espace de stockage
+  const nvmeDir = path.join(sys, 'class', 'nvme');
+  for (const ctrl of (await readdir(nvmeDir).catch(() => [])).filter((n) => /^nvme\d+$/.test(n)).sort()) {
+    const dir = path.join(nvmeDir, ctrl);
+    const entries = await readdir(dir).catch(() => []);
+    if (entries.some((e) => /^nvme\d+(c\d+)?n\d+$/.test(e))) continue;
+    const [model, serial, state] = await Promise.all(['model', 'serial', 'state'].map((f) => readSys(path.join(dir, f))));
+    out.push({ reason: 'no-namespace', name: ctrl, path: `/dev/${ctrl}`, kind: 'nvme', model: model || null, serial: serial || null, state: state || null });
+  }
+  // contrôleurs PCI : mode RAID Intel (RST), NVMe ou VMD sans pilote
+  const pciDir = path.join(sys, 'bus', 'pci', 'devices');
+  for (const addr of (await readdir(pciDir).catch(() => [])).sort()) {
+    const dir = path.join(pciDir, addr);
+    const [cls, vendor] = await Promise.all([readSys(path.join(dir, 'class')), readSys(path.join(dir, 'vendor'))]);
+    if (!cls) continue;
+    const driver = await readlink(path.join(dir, 'driver')).then((l) => path.basename(l), () => null);
+    const raid = cls.startsWith('0x0104');
+    if (driver === 'ahci') {
+      const remapped = await readSys(path.join(dir, 'remapped_nvme'));
+      if (remapped !== null && Number(remapped) > 0) out.push({ reason: 'rst', pci: addr, count: Number(remapped) });
+      else if (remapped === null && raid && vendor === INTEL) out.push({ reason: 'rst-maybe', pci: addr });
+    } else if (!driver && (cls.startsWith('0x0108') || (raid && vendor === INTEL))) {
+      out.push({ reason: 'no-driver', pci: addr, nvme: cls.startsWith('0x0108') });
+    }
+  }
+  return out;
 }

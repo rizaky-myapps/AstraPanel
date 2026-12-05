@@ -9,7 +9,7 @@ import { appLocations } from './disks.js';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-export function settingsRoutes(router, { store, apps, config, metrics, tunnel, updater, publish, audit, hardware, sftp, webdav, terminal }) {
+export function settingsRoutes(router, { store, apps, config, metrics, tunnel, updater, publish, audit, hardware, sftp, webdav, directDav, terminal }) {
   // --- Système, historique, stockage ----------------------------------------
   router.get('/api/system', async () => ({
     ...(await systemInfo(config.dataDir)),
@@ -164,7 +164,36 @@ export function settingsRoutes(router, { store, apps, config, metrics, tunnel, u
 
   // Lecteur réseau (WebDAV) : adresse pour tous les comptes, activation réservée aux administrateurs
   router.get('/api/webdav', () => webdav.status());
-  router.patch('/api/webdav', async (ctx) => webdav.update(await ctx.json()), { admin: true });
+  // activé ; accès direct depuis Internet (domaine, port) : le serveur HTTPS suit
+  router.patch(
+    '/api/webdav',
+    async (ctx) => {
+      const input = await ctx.json();
+      if ('enabled' in input) webdav.update({ enabled: input.enabled });
+      let routing = {};
+      if (directDav && ('domain' in input || 'port' in input)) {
+        const { tunnel: t } = await directDav.update(input);
+        routing = t ? { tunnel: t } : {};
+      } else if (directDav && 'enabled' in input) {
+        await directDav.start();
+        if (input.enabled) directDav.ensureCert();
+        directDav.ports?.schedule();
+        await publish().catch(() => {});
+      }
+      return { ...webdav.status(), directStatus: directDav?.status() || null, ...routing };
+    },
+    { admin: true },
+  );
+  // état complet de l'accès direct (Paramètres → Général) et nouvelle demande de certificat
+  router.get('/api/webdav/direct', () => directDav.status(), { admin: true });
+  router.post(
+    '/api/webdav/cert',
+    () => {
+      directDav.ensureCert({ force: true });
+      return directDav.status();
+    },
+    { admin: true },
+  );
 
   // Réglages de l'onglet Général. Jamais de secret (jetons Cloudflare, Freebox…) : seulement ce que la page affiche.
   const publicSettings = (s = store.data.settings) => ({ panelDomain: s.panelDomain, portRange: s.portRange, appDirs: s.appDirs, sftp: s.sftp });

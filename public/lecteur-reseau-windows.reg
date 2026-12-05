@@ -3,8 +3,8 @@ Windows Registry Editor Version 5.00
 ; AstraPanel - lecteur reseau (WebDAV), une fois par ordinateur, puis redemarrez l ordinateur :
 ; - fichiers jusqu a 4 Go (au lieu de 50 Mo) ;
 ; - 1 heure pour envoyer ou recevoir un fichier (au lieu de 60 secondes) ;
-; - adresse du reseau local (http) acceptee : le mot de passe y passe sans chiffrement, sur votre reseau seulement.
+; - mot de passe envoye seulement en HTTPS (reglage par defaut de Windows, remis s il avait ete change).
 [HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\WebClient\Parameters]
 "FileSizeLimitInBytes"=dword:ffffffff
 "SendReceiveTimeoutInSec"=dword:00000e10
-"BasicAuthLevel"=dword:00000002
+"BasicAuthLevel"=dword:00000001

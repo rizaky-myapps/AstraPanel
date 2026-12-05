@@ -136,7 +136,7 @@ export class PortManager {
     }
     if ('skip' in input) {
       if (!Array.isArray(input.skip) || input.skip.some((id) => typeof id !== 'string')) throw new HttpError(400, 'Liste invalide');
-      s.skip = [...new Set(input.skip)].filter((id) => id === 'sftp' || this.apps.find(id));
+      s.skip = [...new Set(input.skip)].filter((id) => id === 'sftp' || id === 'webdav' || this.apps.find(id));
     }
     this.store.save();
     // le panel ne gère plus les ports de la même façon : il retire les redirections qu'il avait créées
@@ -303,7 +303,10 @@ export class PortManager {
     // SFTP du panel avec un domaine : joignable depuis Internet, son port est ouvert (sauf s'il est fermé ici)
     const sftp = this.store.data.settings.sftp;
     const sftpEntry = sftp?.enabled && sftp.domain ? [{ key: 'sftp', label: 'SFTP du panel', kind: 'sftp', open: !s.skip.includes('sftp'), mappings: [{ proto: 'tcp', port: sftp.port, lanPort: sftp.port }] }] : [];
-    return [...games, ...extras, ...sftpEntry, ...custom];
+    // lecteur réseau en accès direct : son port HTTPS
+    const dav = this.store.data.settings.webdav;
+    const davEntry = dav?.enabled && dav.domain ? [{ key: 'webdav', label: 'Lecteur réseau du panel', kind: 'webdav', open: !s.skip.includes('webdav'), mappings: [{ proto: 'tcp', port: dav.port, lanPort: dav.port }] }] : [];
+    return [...games, ...extras, ...sftpEntry, ...davEntry, ...custom];
   }
 
   // Accès à la box selon la méthode : liste des redirections, ajout, modification, suppression
@@ -430,7 +433,7 @@ export class PortManager {
           const m = { ...m0, description: comment(e.label) };
           if (!this.inRange(m.port)) {
             status = 'error';
-            const fix = { game: 'Donnez-lui un port de cette plage', extra: 'Les ports attitrés du serveur sont pris dans la plage à sa création', sftp: 'Changez le port du SFTP (Paramètres → Général)' }[e.kind] || 'Retirez-la et ajoutez-la avec un port de cette plage';
+            const fix = { game: 'Donnez-lui un port de cette plage', extra: 'Les ports attitrés du serveur sont pris dans la plage à sa création', sftp: 'Changez le port du SFTP (Paramètres → Général)', webdav: 'Changez le port du lecteur réseau (Paramètres → Général)' }[e.kind] || 'Retirez-la et ajoutez-la avec un port de cette plage';
             message = `${this.rangeError(m.port)}. ${fix}, ou demandez une IPv4 « full-stack » (gratuite) dans votre espace abonné Free.`;
             extra.outOfRange = true;
             continue;

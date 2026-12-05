@@ -7,7 +7,6 @@ import { pipeline } from 'node:stream/promises';
 import { resolveInside, statPath } from './apps/files.js';
 import { HttpError, clientIp, readBody } from './http/util.js';
 import { accountPerms } from './perms.js';
-import { firstLanIpv4 } from './nat/lan.js';
 
 // Lecteur réseau (WebDAV, RFC 4918) : Windows (Ce PC → Connecter un lecteur réseau), macOS (Finder → Se connecter au
 // serveur) et Linux (davs://) montent le dossier d'une application comme un disque, sans rien installer.
@@ -97,17 +96,25 @@ export class WebDavService {
     return this.store.data.settings.webdav;
   }
 
-  // Adresse et état, pour tous les comptes (fenêtre « Lecteur réseau » de chaque application)
-  // Deux adresses : depuis Internet (HTTPS par le tunnel Cloudflare, qui refuse les envois de plus de 100 Mo) et sur le
-  // réseau local (directement vers la machine : rapide et sans limite de taille ; Windows demande alors le réglage
-  // BasicAuthLevel = 2, fourni dans lecteur-reseau-windows.reg)
+  // Adresse et état, pour tous les comptes (fenêtre « Lecteur réseau » de chaque application). Adresses :
+  //  - accès direct en HTTPS (si un domaine est réglé, voir webdav-direct.js) : chez soi (local.<domaine>, directement
+  //    vers la machine) et depuis Internet (<domaine>, par la box), sans limite de taille ;
+  //  - par le tunnel Cloudflare (domaine du panel) : partout, mais Cloudflare refuse les envois de plus de 100 Mo.
   status() {
     const domain = this.store.data.settings.panelDomain || '';
     const tunnel = this.store.data.settings.tunnel;
-    const host = this.config?.host;
-    const lanIp = host && host !== '0.0.0.0' && host !== '::' && host !== '127.0.0.1' ? host : firstLanIpv4();
-    const local = this.config && host !== '127.0.0.1' && lanIp ? `http://${lanIp}:${this.config.port}${DAV_PREFIX}/` : null;
-    return { enabled: this.settings.enabled, panelDomain: domain, tunnel: Boolean(tunnel?.enabled), url: domain ? `https://${domain}${DAV_PREFIX}/` : null, local, internetLimit: 100 * 1000 * 1000 };
+    const d = this.direct?.status() || null;
+    return {
+      enabled: this.settings.enabled,
+      panelDomain: domain,
+      tunnel: Boolean(tunnel?.enabled),
+      url: domain ? `https://${domain}${DAV_PREFIX}/` : null,
+      direct: d?.url || null,
+      directLocal: d?.localUrl || null,
+      // accès direct réglé mais pas encore prêt (certificat en cours de demande, erreur)
+      directPending: Boolean(d?.domain && !d.url),
+      internetLimit: 100 * 1000 * 1000,
+    };
   }
 
   update(input) {

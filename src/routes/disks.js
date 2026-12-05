@@ -3,7 +3,7 @@ import { constants, existsSync } from 'node:fs';
 import { access, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import crypto from 'node:crypto';
 import { HttpError } from '../http/util.js';
-import { ASTRA_DIR, cleanLabel, classifyDisks, findVolume, readLsblk } from '../disks.js';
+import { ASTRA_DIR, cleanLabel, classifyDisks, findVolume, hiddenDisks, readLsblk } from '../disks.js';
 
 // Disques de la machine (onglet Stockage) : liste, formatage et montage. Le formatage et le montage demandent les
 // droits root : le panel écrit une demande (data/disk-request), que l'outil root deploy/disk.mjs vérifie et exécute
@@ -126,6 +126,8 @@ export function diskRoutes(router, { config, apps, diskJobs: jobs = diskJobs(con
       const where = placeApps(disks);
       return {
         disks: disks.map((d) => ({ ...d, partitions: d.partitions.map((p) => ({ ...p, ready: ready.has(p.mount), apps: where.get(p.path) || [] })) })),
+        // disques branchés que Linux ne voit pas (ou sans espace de stockage) : mode RAID du BIOS, NVMe vide…
+        hidden: await hiddenDisks(),
         locations,
         helper: helperInstalled(),
         job: await job(),

@@ -291,6 +291,20 @@ Le disque du système (celui de `/`, `/boot`, `/home`…) n'est **jamais** propo
 contient des applications. Ces opérations passent par un petit service root installé avec le panel
 (`astrapanel-disk`) : après une mise à jour depuis une ancienne version, il est installé par `sudo astrapanel-update`.
 
+**Un disque n'apparaît pas ?** **Stockage** (et la ligne **Disques** de **Paramètres → Hardware**) montre tous les
+disques branchés, même ceux que Linux ne peut pas utiliser :
+
+- **« Un SSD NVMe est caché par le BIOS »** : le contrôleur de stockage de la machine est en mode **RAID / Intel RST**
+  (réglage courant sur les PC prévus pour Windows, avec un **Intel Optane**). Linux ne voit alors pas le SSD NVMe,
+  même après une réinitialisation de l'Optane. Le guide affiché dit quoi faire : dans le BIOS, passer **SATA Mode** à
+  **AHCI** (et désactiver l'option Intel Optane / « Remapped » si elle existe). Le disque apparaît ensuite, prêt à
+  être formaté.
+- **« Sans espace de stockage »** : le SSD NVMe répond mais n'a plus d'espace de stockage (« namespace »), par exemple
+  après une réinitialisation ; la bulle « i » donne les commandes pour le recréer dans **Paramètres → Shell**.
+- **« Capacité nulle »** : le disque annonce 0 octet (disque verrouillé par un mot de passe du BIOS, ou défaillant).
+- **« Contrôleur de stockage sans pilote »** : Linux ne gère pas ce contrôleur (par exemple Intel VMD : à désactiver
+  dans le BIOS).
+
 **Disque débranché.** Si le disque d'une application n'est plus là (disque USB débranché, câble qui bouge…), le panel
 le voit en quelques secondes : l'application est **arrêtée et mise en pause** (« En pause · disque absent », une
 notification et un bandeau sur sa page). Rien ne peut alors écrire à la place du disque : ni démarrage, ni
@@ -641,21 +655,25 @@ gros NAS, les mesures s'espacent d'elles-mêmes pour ne pas occuper le processeu
 dans **Paramètres → Général → Emplacement des applications → NAS**, et l'onglet **Utilisateurs** dit qui y a accès.
 
 **Lecteur réseau (le dossier comme un disque, sans rien installer).** Le bouton **Lecteur réseau** de l'onglet
-**Fichiers** donne deux adresses du dossier de l'application, à connecter comme un disque :
+**Fichiers** donne les adresses du dossier de l'application, à connecter comme un disque. Windows n'accepte un lecteur
+réseau web qu'en **HTTPS** : il faut donc un domaine.
 
-- **Réseau local**, par exemple `http://192.168.1.20:8080/dav/mon-bot-1a2b/` : chez vous, directement vers la machine,
-  rapide et **sans limite de taille** (le mot de passe y passe sans chiffrement, sur votre réseau seulement) ;
-- **Internet**, par exemple `https://panel.monsite.fr/dav/mon-bot-1a2b/` : de partout, en HTTPS par le tunnel
-  Cloudflare, mais **100 Mo au plus par fichier** (limite fixe de l'offre gratuite de Cloudflare). Pour de gros
-  fichiers à distance, utilisez le **SFTP**.
+- **Accès direct** (conseillé), une fois réglé par un administrateur (voir plus bas), deux adresses :
+  - **Chez vous**, par exemple `https://local.disque.monsite.fr:58443/dav/photos-1a2b/` : directement vers la
+    machine, rapide et **sans limite de taille** ;
+  - **Internet**, par exemple `https://disque.monsite.fr:58443/dav/photos-1a2b/` : de partout, par votre box,
+    **sans limite de taille** non plus.
+- **Sans accès direct** : une seule adresse **Internet**, par exemple `https://panel.monsite.fr/dav/photos-1a2b/`, par
+  le tunnel Cloudflare, mais **100 Mo au plus par fichier** (limite fixe de l'offre gratuite de Cloudflare). Pour de
+  gros fichiers, utilisez alors le **SFTP**.
 
 1. **Une seule fois par ordinateur** : bouton **Réglage Windows** de la fenêtre, ouvrez le fichier, acceptez, puis
-   redémarrez l'ordinateur. Il permet les fichiers jusqu'à 4 Go (au lieu de 50 Mo), laisse une heure pour envoyer un
-   fichier (au lieu de 60 secondes : c'est ce qui faisait « décrocher » les gros envois) et accepte l'adresse du
-   réseau local.
+   redémarrez l'ordinateur. Il permet les fichiers jusqu'à 4 Go (au lieu de 50 Mo) et laisse une heure pour envoyer
+   un fichier (au lieu de 60 secondes : c'est ce qui faisait « décrocher » les gros envois).
 2. **Windows** : dans l'Explorateur de fichiers, clic droit sur **Ce PC** → **Connecter un lecteur réseau**.
-3. Choisissez une lettre (par exemple `Z:`), collez l'adresse dans **Dossier** (celle du réseau local chez vous),
-   cochez **Se reconnecter lors de la connexion**, puis **Terminer**.
+3. Choisissez une lettre (par exemple `Z:`), collez l'adresse dans **Dossier** (celle de « Chez vous » si
+   l'ordinateur reste chez vous, celle d'« Internet » s'il sort), cochez **Se reconnecter lors de la connexion**, puis
+   **Terminer**.
 4. Tapez votre **pseudo** et le **mot de passe** de votre compte AstraPanel, cochez **Mémoriser mes informations
    d'identification**.
 
@@ -665,18 +683,39 @@ barre de progression peut donc arriver au bout avant l'envoi réel.
 Le dossier apparaît dans **Ce PC** comme un disque, avec l'espace libre du disque de la machine : ouvrez, modifiez,
 copiez et supprimez ses fichiers avec n'importe quel logiciel. Sur **Mac** : Finder → **Aller** → **Se connecter au
 serveur**, même adresse. Sous **Linux** : la même adresse avec `davs://` au lieu de `https://` dans le gestionnaire de
-fichiers. L'adresse `https://panel.monsite.fr/dav/` (sans application) donne un seul lecteur avec toutes vos
-applications.
+fichiers. L'adresse sans application (par exemple `https://disque.monsite.fr:58443/dav/`) donne un seul lecteur avec
+toutes vos applications.
+
+**Régler l'accès direct (administrateurs).** Il faut le tunnel Cloudflare en mode **« Géré depuis le panel »**
+(chapitre 11) : le panel s'en sert pour créer les noms chez Cloudflare et pour prouver à Let's Encrypt que le domaine
+est à vous.
+
+1. **Paramètres → Général → Lecteur réseau → Accès direct** : choisissez un domaine, par exemple
+   `disque.monsite.fr`, gardez le port proposé (il est pris dans la plage que votre box sait ouvrir), puis
+   **Enregistrer**.
+2. Le panel crée tout seul :
+   - `disque.monsite.fr` vers l'adresse IP publique de votre box, comme pour le SFTP ;
+   - `local.disque.monsite.fr` vers l'adresse de la machine sur votre réseau (chez vous, sans passer par la box) ;
+   - l'ouverture du port dans la box (**Gestion de PORT**, si elle est gérée par le panel) ;
+   - un **certificat HTTPS gratuit Let's Encrypt** pour ces deux noms (une à deux minutes), renouvelé tout seul
+     avant son expiration.
+3. Les lignes **DNS**, **Box**, **Chez vous**, **Certificat** et **Serveur** passent au vert : les adresses
+   apparaissent dans la fenêtre **Lecteur réseau** de chaque application. En cas d'erreur, le message s'affiche à
+   côté, et **Redemander le certificat** relance la demande.
+
+> Si l'adresse « Chez vous » ne répond pas alors que tout est vert, votre box (ou votre routeur) bloque peut-être les
+> noms qui pointent vers une adresse locale (protection « DNS rebinding ») : utilisez l'adresse « Internet », ou
+> autorisez le domaine dans les réglages DNS de la box. Si le pare-feu `ufw` est actif sur la machine, autorisez
+> aussi le port : `sudo ufw allow 58443/tcp` (avec votre port).
 
 À savoir :
 
-- Windows n'accepte un lecteur réseau web qu'en **HTTPS** : le panel doit avoir un **domaine** (**Paramètres →
-  Général → Domaine du panel**), publié par le **tunnel Cloudflare** (chapitre 11). Sans domaine, la fenêtre l'indique.
 - Mêmes droits que le gestionnaire de fichiers : chacun ne voit que les applications auxquelles son compte a accès, et
   rien tant que le disque d'une application est débranché. Les connexions et les échecs sont notés dans le
   **Journal**.
-- Sans le **Réglage Windows**, Windows refuse les fichiers de plus de 50 Mo, abandonne un envoi qui dure plus de
-  60 secondes et n'accepte pas l'adresse du réseau local.
+- Sans le **Réglage Windows**, Windows refuse les fichiers de plus de 50 Mo et abandonne un envoi qui dure plus de
+  60 secondes. L'ancienne adresse du réseau local en `http://` n'existe plus : le réglage remet aussi Windows dans son
+  état par défaut (mot de passe envoyé seulement en HTTPS).
 - Mot de passe du panel changé : Windows redemande l'identifiant ; sinon, mettez-le à jour dans le **Gestionnaire
   d'identification** de Windows (Informations d'identification Windows).
 - **Paramètres → Général → Lecteur réseau** (administrateurs) l'active ou le désactive.
