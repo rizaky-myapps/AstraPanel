@@ -589,6 +589,7 @@ function appMenu(app) {
     await refreshApps();
   };
   const game = app.type === 'minecraft' || app.type === 'fivem';
+  const db = app.type === 'mongodb' || app.type === 'mysql';
   const domain = app.domains?.[0];
   // FiveM : pas d'enregistrement SRV, le port s'ajoute s'il n'est pas le port habituel
   const address = app.type === 'fivem' && domain && app.port !== 30120 ? `${domain}:${app.port}` : domain;
@@ -597,6 +598,7 @@ function appMenu(app) {
   const control = app.type !== 'nas' && can('control');
   return [
     { label: 'Ouvrir', icon: 'external', onClick: () => navigate(`/apps/${app.id}`) },
+    db && can('env') && { label: 'Connexion', icon: 'key', onClick: () => navigate(`/apps/${app.id}/connection`) },
     can('console') && { label: 'Console', icon: 'terminal', onClick: () => navigate(`/apps/${app.id}/console`) },
     can('files') && { label: 'Fichiers', icon: 'folder', onClick: () => navigate(`/apps/${app.id}/files`) },
     { label: 'Paramètres', icon: 'sliders', onClick: () => navigate(`/apps/${app.id}/settings`) },

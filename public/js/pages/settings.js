@@ -552,7 +552,7 @@ async function usersTab(el, page) {
     if (e.target.closest('[data-perms]')) {
       const user = users.find((u) => u.id === row.dataset.id);
       const p = user.perms;
-      const TYPE_LABELS = { bot: 'Bot Discord', node: 'Site Node.js', static: 'Site statique', minecraft: 'Serveur Minecraft', fivem: 'Serveur FiveM' };
+      const TYPE_LABELS = { bot: 'Bot Discord', node: 'Site Node.js', static: 'Site statique', minecraft: 'Serveur Minecraft', fivem: 'Serveur FiveM', mongodb: 'Base MongoDB', mysql: 'Base MySQL' };
       const number = (name, label, value, unit, help) =>
         html`<div class="field"><label>${label} ${tip(help)}</label><div class="input-unit"><input type="number" name="${name}" value="${value}" min="0" step="1" /><span>${unit}</span></div></div>`;
       const saved = await modal({
@@ -1405,7 +1405,7 @@ function directDavHTML(d) {
 const APP_GROUPS_DIRS = [
   { id: 'bots', label: 'Bots', icon: 'bot', types: ['bot'] },
   { id: 'sites', label: 'Sites', icon: 'globe', types: ['node', 'static'] },
-  { id: 'servers', label: 'Serveurs de jeux', icon: 'cube', types: ['minecraft', 'fivem'] },
+  { id: 'servers', label: 'Serveurs et bases de données', icon: 'cube', types: ['minecraft', 'fivem', 'mongodb', 'mysql'] },
   { id: 'nas', label: 'NAS', icon: 'disk', types: ['nas'] },
 ];
 

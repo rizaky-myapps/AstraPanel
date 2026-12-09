@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -10,6 +11,38 @@ import { LogBuffer, stripAnsi } from './logs.js';
 import { REFUSED_ALREADY_RUNNING, REFUSED_FROM_APP } from '../instance.js';
 import { FLAVORS, MC_DEFAULTS, MC_PORT, cleanMinecraft, machineCores, download, ensureJava, forgeLaunch, javaBin, launchCommand, resolveServer, serverReady, setServerPort, writeEula } from './minecraft.js';
 import { FIVEM_DEFAULTS, FIVEM_PORT, FX_DIR, TXADMIN_PORT, cleanFivem, fivemLaunch, fivemSupported, installFivem, writeServerCfg } from './fivem.js';
+import {
+  DATA_DIR as DB_DATA_DIR,
+  DB_ACCESS,
+  DB_ADMIN_USER,
+  DB_DEFAULTS,
+  DB_LABELS,
+  DB_PORTS,
+  cleanDatabase,
+  daemonBin,
+  ensureMongoUsers,
+  ensureServer,
+  formatMongoLog,
+  formatMysqlLog,
+  hasIpv6Loopback,
+  initMysql,
+  isDatabase,
+  mongoDatabases,
+  mongoLaunch,
+  mysqlCreateDatabase,
+  mysqlDatabases,
+  mysqlInitSql,
+  mysqlLaunch,
+  mysqlReady,
+  mysqlSocket,
+  newPassword,
+  privateDir,
+  pruneRuntimes,
+  resolveRelease,
+  runtimeName,
+  writeInitSql,
+  writeMyCnf,
+} from './database.js';
 import { APP_PERMS, accountPerms, fullAppPerms } from '../perms.js';
 import { baseEnv, killGroup, pipeOutput, runCommand, runShell } from './process.js';
 import { listMounts } from '../storage.js';
@@ -32,7 +65,7 @@ function isMountpoint(dir) {
 import { CLK_TCK, sampleProcessGroups } from './stats.js';
 import { addrInUsePort, listProcesses, portOwner } from '../ports.js';
 
-export const TYPES = ['bot', 'node', 'static', 'minecraft', 'fivem', 'nas'];
+export const TYPES = ['bot', 'node', 'static', 'minecraft', 'fivem', 'nas', 'mongodb', 'mysql'];
 // serveurs de jeux : port ouvert dans la box (pas de tunnel), domaine « DNS uniquement », 15 ports attitrés
 export const GAME_TYPES = ['minecraft', 'fivem'];
 export const isGame = (type) => GAME_TYPES.includes(type);
@@ -45,6 +78,8 @@ const EXTRA_PROTOS = ['tcp', 'udp', 'both'];
 const SOURCES = ['empty', 'template', 'git', 'archive'];
 const TASKS = { deploy: 'Déploiement', install: 'Installation des dépendances', build: 'Build' };
 const STOP_TIMEOUT = 10000;
+// base de données : SIGTERM (arrêt propre, données écrites sur le disque), SIGKILL seulement si elle traîne
+const DB_STOP_TIMEOUT = 60000;
 // Minecraft : commande « stop » (sauvegarde des mondes), puis signal d'arrêt si le serveur n'a pas fini à temps
 const MC_STOP_TIMEOUT = 60000;
 const MAX_RESTARTS = 10;
@@ -60,7 +95,7 @@ const TEMPLATES = {
   static: { dir: 'static-site', startCommand: '' },
 };
 
-const needsPort = (type) => type === 'node' || type === 'static' || isGame(type);
+const needsPort = (type) => type === 'node' || type === 'static' || isGame(type) || isDatabase(type);
 // domaines : les sites passent par le tunnel Cloudflare ; un serveur Minecraft a un domaine « DNS uniquement » vers
 // l'adresse IP publique de la box (voir tunnel.js) ; un bot n'en a pas
 const needsDomain = (type) => type === 'node' || type === 'static' || isGame(type);
@@ -289,7 +324,7 @@ export class AppManager {
 
   // Emplacement choisi pour les nouvelles applications d'un type (Paramètres → Général), ou null : data/apps
   baseFor(type) {
-    const group = type === 'bot' ? 'bots' : isGame(type) ? 'servers' : type === 'nas' ? 'nas' : 'sites';
+    const group = type === 'bot' ? 'bots' : isGame(type) || isDatabase(type) ? 'servers' : type === 'nas' ? 'nas' : 'sites';
     return this.store.data.settings.appDirs?.[group] || null;
   }
 
@@ -374,7 +409,8 @@ export class AppManager {
 
   serialize(app, user = null) {
     const rt = this.rt(app.id);
-    const { memberPerms, ...rest } = app;
+    const { memberPerms, dbSecret, ...rest } = app;
+    if (rest.db) rest.db = { series: rest.db.series, access: rest.db.access, cacheMb: rest.db.cacheMb };
     return {
       ...rest,
       dir: this.dir(app),
@@ -612,6 +648,17 @@ export class AppManager {
     return this.allocatePort(exceptId);
   }
 
+  // Base de données : son port habituel (MongoDB 27017, MySQL 3306) s'il est libre, sinon le suivant. Jamais ouvert dans
+  // la box : la base n'est joignable que depuis la machine (ou le réseau local).
+  async allocateDbPort(exceptId, usual) {
+    const used = this.usedPorts(exceptId);
+    used.add(TXADMIN_PORT);
+    for (let port = usual; port <= Math.min(65535, usual + 199); port++) {
+      if (!used.has(port) && (await isPortFree(port))) return port;
+    }
+    return this.allocatePort(exceptId);
+  }
+
   // 15 ports attitrés d'un serveur de jeu (plugins, voix, RCON, txAdmin…) : de préférence juste après son port,
   // tous libres et dans la plage de la box. Ils ne sont ouverts dans la box que s'ils sont cochés (Gestion de PORT).
   async allocateExtraPorts(app) {
@@ -795,6 +842,7 @@ export class AppManager {
     if ((app.type === 'bot' || app.type === 'node') && !app.startCommand) throw new HttpError(400, 'La commande de démarrage est obligatoire');
     if ('mc' in input && app.type === 'minecraft') app.mc = cleanMinecraft(input.mc || {}, app.mc);
     if ('fivem' in input && app.type === 'fivem') app.fivem = cleanFivem(input.fivem || {}, app.fivem);
+    if (input.db && isDatabase(app.type)) app.db = cleanDatabase(input.db, app.db);
     if ('staticDir' in input) app.staticDir = cleanRelDir(input.staticDir);
     if ('spa' in input) app.spa = Boolean(input.spa);
     if ('autoRestart' in input) app.autoRestart = Boolean(input.autoRestart);
@@ -803,7 +851,7 @@ export class AppManager {
     if ('git' in input) app.git = cleanGit(input.git);
     if ('domains' in input) {
       const domains = normalizeDomains(input.domains);
-      if (domains.length && !needsDomain(app.type)) throw new HttpError(400, 'Un bot ne peut pas avoir de domaine');
+      if (domains.length && !needsDomain(app.type)) throw new HttpError(400, isDatabase(app.type) ? 'Une base de données ne se publie pas sur un domaine : elle reste sur la machine ou le réseau local' : app.type === 'nas' ? 'Un NAS ne peut pas avoir de domaine' : 'Un bot ne peut pas avoir de domaine');
       assertDomainsFree(this.store, domains, app.id);
       app.domains = domains;
     }
@@ -836,14 +884,15 @@ export class AppManager {
     const mc = type === 'minecraft';
     const game = isGame(type);
     const nas = type === 'nas';
-    if ((game || nas) && source !== 'empty') throw new HttpError(400, game ? 'Un serveur de jeu se crée sans code source : le panel télécharge le serveur' : 'Un NAS se crée vide');
+    const database = isDatabase(type);
+    if ((game || nas || database) && source !== 'empty') throw new HttpError(400, game ? 'Un serveur de jeu se crée sans code source : le panel télécharge le serveur' : database ? 'Une base de données se crée vide : le panel télécharge le serveur' : 'Un NAS se crée vide');
     if (type === 'fivem' && !fivemSupported()) throw new HttpError(400, 'FiveM ne fonctionne que sur un processeur x86-64 (PC) : FXServer n’existe pas pour ARM (Raspberry Pi)');
     const app = {
       id: this.makeId(name),
       name,
       type,
-      startCommand: source === 'template' ? TEMPLATES[type].startCommand : type === 'static' || game || nas ? '' : 'npm start',
-      installCommand: game || nas ? '' : 'npm install',
+      startCommand: source === 'template' ? TEMPLATES[type].startCommand : type === 'static' || game || nas || database ? '' : 'npm start',
+      installCommand: game || nas || database ? '' : 'npm install',
       buildCommand: '',
       staticDir: '.',
       spa: false,
@@ -862,7 +911,12 @@ export class AppManager {
     };
     if (mc) app.mc = { ...MC_DEFAULTS };
     if (type === 'fivem') app.fivem = { ...FIVEM_DEFAULTS };
-    this.applyFields(app, input);
+    if (database) {
+      // version choisie une fois pour toutes ; mot de passe d'admin (affiché) et secret interne du panel (jamais)
+      app.db = { ...cleanDatabase(input.db || {}, DB_DEFAULTS, { creating: true }), password: newPassword() };
+      app.dbSecret = newPassword();
+    }
+    this.applyFields(app, { ...input, db: undefined });
     if (source === 'git' && !app.git) throw new HttpError(400, 'L’URL du dépôt Git est obligatoire');
     if (mc && !app.mc.eula) throw new HttpError(400, 'Acceptez le CLUF de Minecraft pour créer un serveur');
     // cœurs non choisis (« Tous ») et compte limité : la limite du compte
@@ -872,7 +926,7 @@ export class AppManager {
     if (user && user.role !== 'admin' && accountPerms(user).requireDomain && needsDomain(type) && !app.domains.length) {
       throw new HttpError(400, 'Votre compte doit utiliser un nom de domaine : ajoutez-en un');
     }
-    if (needsPort(type) && !app.port) app.port = game ? await this.allocateMinecraftPort(null, type === 'fivem' ? FIVEM_PORT : MC_PORT) : await this.allocatePort();
+    if (needsPort(type) && !app.port) app.port = game ? await this.allocateMinecraftPort(null, type === 'fivem' ? FIVEM_PORT : MC_PORT) : database ? await this.allocateDbPort(null, DB_PORTS[type]) : await this.allocatePort();
     if (game) {
       app.extraPorts = await this.allocateExtraPorts(app);
       this.refreshAutoWeb(app);
@@ -902,8 +956,8 @@ export class AppManager {
     const routing = app.domains.length ? await this.publish() : {};
     if (game) this.onPortsChange();
     if (source === 'git' || source === 'template') this.runTask(app.id, 'deploy', { start: Boolean(input.start) });
-    // serveur de jeu : téléchargement du serveur (et de Java), puis démarrage (suivi dans la console)
-    if (game) this.runTask(app.id, 'deploy', { start: input.start !== false });
+    // serveur de jeu, base de données : téléchargement du serveur (et de Java), puis démarrage (suivi dans la console)
+    if (game || database) this.runTask(app.id, 'deploy', { start: input.start !== false });
     return { app: this.serialize(app, user), ...routing };
   }
 
@@ -911,7 +965,10 @@ export class AppManager {
     const app = this.get(id);
     const copy = structuredClone(app);
     this.applyFields(copy, input);
-    if (needsPort(copy.type) && !copy.port) copy.port = isGame(copy.type) ? await this.allocateMinecraftPort(copy.id, copy.type === 'fivem' ? FIVEM_PORT : MC_PORT) : await this.allocatePort(copy.id);
+    if (needsPort(copy.type) && !copy.port) {
+      copy.port = isGame(copy.type) ? await this.allocateMinecraftPort(copy.id, copy.type === 'fivem' ? FIVEM_PORT : MC_PORT) : isDatabase(copy.type) ? await this.allocateDbPort(copy.id, DB_PORTS[copy.type]) : await this.allocatePort(copy.id);
+    }
+    const dbChanged = isDatabase(copy.type) && JSON.stringify([app.port, app.db?.access, app.db?.cacheMb]) !== JSON.stringify([copy.port, copy.db?.access, copy.db?.cacheMb]);
     if (JSON.stringify(app.domains) !== JSON.stringify(copy.domains)) this.refreshAutoWeb(copy);
     const webOf = (a) => (a.extraPorts || []).map((x) => x.web || '');
     const routingChanged = JSON.stringify([app.domains, app.port, webOf(app)]) !== JSON.stringify([copy.domains, copy.port, webOf(copy)]);
@@ -925,6 +982,11 @@ export class AppManager {
     if (routingChanged && isGame(copy.type)) this.onPortsChange();
     // autre version ou autre type de serveur : téléchargé tout de suite (redémarré s'il tournait)
     if (serverChanged && !this.rt(id).busy) this.runTask(id, 'deploy');
+    // base de données : port, accès ou mémoire changés, appliqués en la redémarrant si elle tournait
+    if (dbChanged && this.rt(id).child && !this.rt(id).busy) {
+      this.logsFor(id).system('Réglages modifiés : redémarrage de la base');
+      this.restart(id).catch(() => {});
+    }
     return { app: this.serialize(app), ...routing };
   }
 
@@ -943,6 +1005,10 @@ export class AppManager {
     const logFile = path.join(this.config.logsDir, `${id}.log`);
     await Promise.all([rm(logFile, { force: true }), rm(`${logFile}.1`, { force: true })]);
     await rm(this.dir(app), { recursive: true, force: true });
+    if (isDatabase(app.type)) {
+      await rm(path.join(this.config.dataDir, 'databases', app.id), { recursive: true, force: true });
+      await this.pruneDbRuntimes();
+    }
     if (isGame(app.type)) this.onPortsChange();
     return app.domains?.length ? this.publish() : {};
   }
@@ -1028,7 +1094,7 @@ export class AppManager {
   }
 
   isAstraPanelCode(app) {
-    if (app.type === 'static' || isGame(app.type) || app.type === 'nas') return false;
+    if (app.type === 'static' || isGame(app.type) || app.type === 'nas' || isDatabase(app.type)) return false;
     const dir = this.dir(app);
     const isPanel = (base) => {
       try {
@@ -1132,6 +1198,18 @@ export class AppManager {
       }
       if (app.fivem.mode === 'direct') await writeServerCfg(this.dir(app), app.port, app.fivem).catch(() => {});
     }
+    if (isDatabase(app.type)) {
+      const label = DB_LABELS[app.type];
+      const installed = app.dbInstalled;
+      if (!installed || !existsSync(daemonBin(this.runtimeDir, installed)) || (app.type === 'mysql' && !mysqlReady(path.join(this.dir(app), DB_DATA_DIR)))) {
+        return refuse(`${label} n’est pas encore installé`, 'Cliquez sur « Déployer maintenant » dans l’onglet Déploiement : le panel télécharge le serveur.');
+      }
+      try {
+        await this.prepareDb(app);
+      } catch (err) {
+        return refuse(`Impossible de préparer ${label} : ${err.message}`, 'Vérifiez le disque de la base, puis redémarrez-la.');
+      }
+    }
     if (app.type !== 'static' && this.packageManagerWithoutPackage(app, app.startCommand)) {
       return refuse(
         `Pas de package.json dans le dossier de l’application : « ${app.startCommand} » ne peut pas fonctionner`,
@@ -1202,6 +1280,12 @@ export class AppManager {
       spawnCwd = fx.cwd;
       Object.assign(env, fx.env);
       display = `FXServer ${app.fivemInstalled.build}${app.fivem.mode === 'txadmin' ? ` avec txAdmin (interface web : port ${txPort})` : ' (server.cfg)'}`;
+    } else if (isDatabase(app.type)) {
+      const db = this.dbLaunch(app);
+      ({ command, args } = db);
+      Object.assign(env, db.env);
+      display = `${DB_LABELS[app.type]} ${app.dbInstalled.version} (${DB_ACCESS[app.db.access].toLowerCase()}, cache ${app.db.cacheMb} Mo)`;
+      rt.dbHome = app.dbInstalled.home;
     } else if (app.type === 'static') {
       env.STATIC_ROOT = path.resolve(cwd, app.staticDir || '.');
       env.STATIC_SPA = app.spa ? '1' : '0';
@@ -1235,7 +1319,10 @@ export class AppManager {
       prevTicks: null,
     });
     child.stdin.on('error', () => {});
-    pipeOutput(child, log);
+    pipeOutput(child, log, app.type === 'mongodb' ? formatMongoLog : app.type === 'mysql' ? formatMysqlLog : null);
+    // MongoDB : comptes préparés dès qu'il accepte les connexions ; version précédente du programme supprimée
+    if (app.type === 'mongodb') this.mongoAccounts(app, child);
+    if (isDatabase(app.type)) this.pruneDbRuntimes().catch(() => {});
     let exited = false;
     const onExit = (code, signal) => {
       if (exited) return;
@@ -1320,6 +1407,7 @@ export class AppManager {
     // serveur de jeu : commande d'arrêt sur sa console (Minecraft sauvegarde les mondes), signal seulement s'il traîne
     const stopCommand = app.type === 'minecraft' ? 'stop' : app.type === 'fivem' && app.fivem?.mode === 'direct' ? 'quit' : null;
     const graceful = Boolean(stopCommand) && child.stdin?.writable;
+    const slow = isDatabase(app.type);
     return new Promise((resolve) => {
       const term = () => {
         if (!killGroup(child.pid, 'SIGTERM')) child.kill('SIGTERM');
@@ -1330,7 +1418,7 @@ export class AppManager {
           this.logsFor(app.id).system('Arrêt forcé (SIGKILL) : le processus ne répondait pas');
           killGroup(child.pid, 'SIGKILL');
         },
-        graceful ? MC_STOP_TIMEOUT + STOP_TIMEOUT : STOP_TIMEOUT,
+        graceful ? MC_STOP_TIMEOUT + STOP_TIMEOUT : slow ? DB_STOP_TIMEOUT : STOP_TIMEOUT,
       );
       rt.exitWaiters.push(() => {
         clearTimeout(timer);
@@ -1340,7 +1428,10 @@ export class AppManager {
       if (graceful) {
         this.logsFor(app.id).system(stopCommand === 'stop' ? 'Arrêt du serveur (commande « stop » : sauvegarde des mondes)…' : `Arrêt du serveur (commande « ${stopCommand} »)…`);
         child.stdin.write(`${stopCommand}\n`);
-      } else term();
+      } else {
+        if (slow) this.logsFor(app.id).system('Arrêt de la base (écriture des données sur le disque)…');
+        term();
+      }
     });
   }
 
@@ -1409,7 +1500,7 @@ export class AppManager {
   }
 
   sendInput(id, text) {
-    this.get(id);
+    if (isDatabase(this.get(id).type)) throw new HttpError(400, 'Une base de données ne lit pas la console : utilisez les informations de l’onglet Connexion');
     const rt = this.rt(id);
     if (!rt.child?.stdin?.writable) throw new HttpError(409, 'L’application n’est pas en cours d’exécution');
     this.logsFor(id).system(`> ${text}`);
@@ -1553,7 +1644,7 @@ export class AppManager {
     const rt = this.rt(id);
     if (!TASKS[task]) throw new HttpError(400, 'Tâche inconnue');
     if (!hasProcess(app.type)) throw new HttpError(400, 'Un NAS n’a pas de déploiement');
-    if (isGame(app.type) && task !== 'deploy') throw new HttpError(400, 'Serveur de jeu : utilisez « Déployer maintenant » (téléchargement du serveur)');
+    if ((isGame(app.type) || isDatabase(app.type)) && task !== 'deploy') throw new HttpError(400, 'Serveur : utilisez « Déployer maintenant » (téléchargement du serveur)');
     this.assertIdle(rt);
     this.assertStorage(app);
     rt.busy = task;
@@ -1566,6 +1657,7 @@ export class AppManager {
       try {
         if (app.type === 'minecraft') await this.mcInstall(app, log);
         else if (app.type === 'fivem') await this.fivemInstall(app, log);
+        else if (isDatabase(app.type)) await this.dbInstall(app, log);
         else {
           if (task === 'deploy' && app.git) await this.gitSync(app, log);
           if (task === 'deploy' || task === 'install') await this.install(app, log, task === 'install');
@@ -1714,6 +1806,156 @@ export class AppManager {
     log.system(`✔ FXServer ${installed.build} prêt — port ${app.port}${f.mode === 'txadmin' ? ` ; txAdmin : port ${app.extraPorts?.[0]?.port || TXADMIN_PORT}, code d’accès affiché dans la console au premier démarrage` : ''}`);
   }
 
+  // ---- Bases de données (MongoDB, MySQL) -------------------------------------------------------------------
+  dbPrivDir(app) {
+    return path.join(this.config.dataDir, 'databases', app.id);
+  }
+
+  // Programme de la série choisie (dernière version de cette série : mises à jour sans changement de format), puis,
+  // pour MySQL, le dossier de données créé une fois
+  async dbInstall(app, log) {
+    const rt = this.rt(app.id);
+    const abort = new AbortController();
+    rt.taskAbort = abort;
+    const dir = this.dir(app);
+    await mkdir(path.join(dir, DB_DATA_DIR), { recursive: true });
+    const label = DB_LABELS[app.type];
+    log.system(`Recherche de ${label} ${app.db.series === 'latest' ? '(dernière version)' : app.db.series}…`);
+    const release = await resolveRelease(app.type, app.db.series, abort.signal);
+    const onSpawn = (child) => {
+      rt.taskChild = child;
+    };
+    const installed = await ensureServer(this.runtimeDir, app.type, release, { log, signal: abort.signal, onSpawn });
+    if (app.type === 'mysql') {
+      // une base en marche garde ses fichiers : pas de nouvelle initialisation
+      await initMysql(this.runtimeDir, installed, path.join(dir, DB_DATA_DIR), { log, onSpawn });
+      await writeMyCnf(dir);
+    }
+    const current = this.find(app.id);
+    if (!current) return;
+    if (current.dbInstalled && current.dbInstalled.version !== installed.version) log.system(`Mise à jour : ${label} ${current.dbInstalled.version} → ${installed.version}`);
+    current.db = { ...current.db, series: installed.series };
+    current.dbInstalled = { ...installed, at: Date.now() };
+    this.store.save();
+    log.system(`✔ ${label} ${installed.version} prêt — port ${app.port}`);
+  }
+
+  // anciennes versions du programme que plus aucune base n'utilise (ni n'exécute encore)
+  async pruneDbRuntimes() {
+    const used = new Set(this.apps.filter((a) => isDatabase(a.type) && a.dbInstalled).map((a) => runtimeName(a.dbInstalled.engine, a.dbInstalled.version)));
+    for (const rt of this.runtime.values()) if (rt.child && rt.dbHome) used.add(rt.dbHome);
+    await pruneRuntimes(this.runtimeDir, used);
+  }
+
+  // Avant chaque démarrage : dossier privé, my.cnf, fichier d'initialisation (MySQL), IPv6 local disponible
+  async prepareDb(app) {
+    const priv = await privateDir(this.config.dataDir, app.id);
+    this.rt(app.id).ipv6 = await hasIpv6Loopback();
+    if (app.type === 'mysql') {
+      await writeMyCnf(this.dir(app));
+      await writeInitSql(priv, mysqlInitSql({ rootPassword: app.dbSecret, adminPassword: app.db.password }));
+    }
+    return priv;
+  }
+
+  dbLaunch(app) {
+    const opts = { runtimeDir: this.runtimeDir, installed: app.dbInstalled, dir: this.dir(app), port: app.port, db: app.db, ipv6: Boolean(this.rt(app.id).ipv6) };
+    if (app.type === 'mongodb') return mongoLaunch(opts);
+    const privDir = this.dbPrivDir(app);
+    return mysqlLaunch({ ...opts, privDir, socket: mysqlSocket(privDir, app.id) });
+  }
+
+  // MongoDB démarré : compte interne du panel et compte « admin » (mot de passe du panel)
+  async mongoAccounts(app, child) {
+    const log = this.logsFor(app.id);
+    const rt = this.rt(app.id);
+    try {
+      const result = await ensureMongoUsers({
+        port: app.port,
+        internalPassword: app.dbSecret,
+        adminPassword: app.db.password,
+        alive: () => rt.child === child && !rt.stopping,
+        log,
+      });
+      if (result === 'created') log.system(`✔ Compte « ${DB_ADMIN_USER} » créé : identifiants dans l’onglet Connexion`);
+      else if (result === 'updated') log.system(`✔ Mot de passe du compte « ${DB_ADMIN_USER} » mis à jour`);
+      else if (result === 'ok') log.system(`✔ Base prête (compte « ${DB_ADMIN_USER} »)`);
+    } catch (err) {
+      if (rt.child === child) log.system(`✖ Comptes de la base : ${err.message}`);
+    }
+  }
+
+  // Onglet Connexion : adresse, compte, mot de passe et bases existantes (si la base tourne)
+  async databaseInfo(id) {
+    const app = this.get(id);
+    if (!isDatabase(app.type)) throw new HttpError(400, 'Cette application n’est pas une base de données');
+    const rt = this.rt(id);
+    const info = {
+      engine: app.type,
+      version: app.dbInstalled?.version || null,
+      port: app.port,
+      access: app.db.access,
+      user: DB_ADMIN_USER,
+      password: app.db.password,
+      // accès « réseau local » : adresse de la machine sur le réseau (première IPv4 hors boucle locale)
+      lanIp: app.db.access === 'lan' ? Object.values(os.networkInterfaces()).flat().find((a) => a && !a.internal && a.family === 'IPv4')?.address || null : null,
+      running: rt.status === 'running' && Boolean(rt.child),
+      databases: null,
+      error: null,
+    };
+    if (info.running) {
+      try {
+        info.databases = await this.listDatabases(app);
+      } catch (err) {
+        // juste démarrée : elle n'accepte pas encore les connexions
+        if (Date.now() - rt.startedAt < 30_000) info.starting = true;
+        else info.error = err.message;
+      }
+    }
+    return info;
+  }
+
+  listDatabases(app) {
+    if (app.type === 'mongodb') return mongoDatabases({ port: app.port, internalPassword: app.dbSecret });
+    const privDir = this.dbPrivDir(app);
+    return mysqlDatabases({ runtimeDir: this.runtimeDir, installed: app.dbInstalled, privDir, socket: mysqlSocket(privDir, app.id), rootPassword: app.dbSecret });
+  }
+
+  // Nouvelle base MySQL (MongoDB : une base se crée d'elle-même à la première écriture)
+  async createDatabase(id, name) {
+    const app = this.get(id);
+    if (app.type !== 'mysql') throw new HttpError(400, 'Seule une base MySQL a besoin de créer ses bases : MongoDB les crée à la première écriture');
+    if (!this.rt(id).child) throw new HttpError(409, 'Démarrez la base d’abord');
+    const privDir = this.dbPrivDir(app);
+    try {
+      await mysqlCreateDatabase({ runtimeDir: this.runtimeDir, installed: app.dbInstalled, privDir, socket: mysqlSocket(privDir, app.id), rootPassword: app.dbSecret }, String(name || '').trim());
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, err.message.includes('database exists') ? `La base « ${name} » existe déjà` : err.message);
+    }
+    this.logsFor(id).system(`Base « ${name} » créée`);
+    return this.databaseInfo(id);
+  }
+
+  // Nouveau mot de passe pour « admin » : appliqué tout de suite (redémarrage pour MySQL, compte modifié pour MongoDB)
+  async newDatabasePassword(id) {
+    const app = this.get(id);
+    if (!isDatabase(app.type)) throw new HttpError(400, 'Cette application n’est pas une base de données');
+    app.db = { ...app.db, password: newPassword() };
+    this.store.save();
+    const rt = this.rt(id);
+    const log = this.logsFor(id);
+    log.system(`Nouveau mot de passe pour « ${DB_ADMIN_USER} » : pensez à le changer dans les applications qui utilisent la base`);
+    if (rt.child && !rt.busy) {
+      if (app.type === 'mongodb') {
+        await ensureMongoUsers({ port: app.port, internalPassword: app.dbSecret, adminPassword: app.db.password, timeout: 10_000 }).catch((err) => log.system(`✖ ${err.message}`));
+      } else {
+        await this.restart(id);
+      }
+    }
+    return this.databaseInfo(id);
+  }
+
   async install(app, log, explicit) {
     if (!app.installCommand) {
       if (explicit) log.system('Aucune commande d’installation configurée');
@@ -1743,6 +1985,8 @@ export class AppManager {
 
   async importArchive(id, archive, filename, { clean = false } = {}) {
     const app = this.get(id);
+    // fichiers d'une base : écrits par son serveur seulement (une copie par-dessus les abîmerait)
+    if (isDatabase(app.type)) throw new HttpError(400, 'Une base de données ne s’importe pas par archive : utilisez ses propres outils (mongorestore, import SQL)');
     const rt = this.rt(id);
     this.assertIdle(rt);
     this.assertStorage(app);

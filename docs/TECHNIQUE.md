@@ -156,6 +156,42 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   `sv_licenseKey`, `sv_hostname`, `sv_maxclients` réécrites à chaque démarrage (`writeServerCfg`). Le jeu est ouvert
   dans la box en TCP et UDP ; son domaine est « DNS uniquement » (`kind: 'fivem'`, sans SRV). Arrêt : `quit`
   (server.cfg) ou SIGTERM. Variables `ASTRA_FIVEM_API`, `ASTRA_FIVEM_DATA`.
+- Bases de données (`src/apps/database.js`) : types `mongodb` et `mysql`, créés vides (`source: 'empty'`), rangés
+  avec les serveurs (`appDirs.servers`). Réglages `app.db` (`series` fixée à la création, `access` `local` | `lan`,
+  `cacheMb` de 128 Mo à la mémoire de la machine, `cleanDatabase`) ; mot de passe d'`admin` dans `app.db.password` et
+  secret interne du panel dans `app.dbSecret`, jamais renvoyés par `serialize` : seul `GET /api/apps/:id/database`
+  (droit `env`) donne les identifiants. Port habituel (27017, 3306) ou le suivant libre (`allocateDbPort`), jamais
+  ouvert dans la box ni publié sur un domaine.
+  - Programme : MongoDB d'après `downloads.mongodb.org/current.json` (édition `targeted`, cible choisie d'après
+    `/etc/os-release` par `mongoTargets` : Ubuntu, Debian puis l'Ubuntu de même époque sur ARM, RHEL ; versions 5+
+    seulement avec AVX ou ARMv8.2 `atomics`, `mongoCpuOk`), empreinte SHA-256, seul `bin/mongod` extrait. MySQL :
+    séries LTS de `dev.mysql.com/downloads/mysql/`, archive « Linux - Generic » glibc 2.28 (de préférence `minimal`),
+    empreinte MD5, sans `mysql-test`, `docs`, `man`, `include` ni binaires de débogage. Un dossier par version,
+    `data/runtime/<moteur>-<version>`, partagé (`ensureServer`, une installation à la fois par version) et supprimé
+    quand plus aucune base ne l'utilise ni ne l'exécute (`pruneRuntimes`). Bibliothèques manquantes (`ldd`) :
+    `apt-get download` + `dpkg-deb -x` dans `data/runtime/libs` (`LD_LIBRARY_PATH`) pour `libaio` (`libaio1t64` sur
+    Ubuntu 24.04), `libnuma`, `libtinfo`, `libncurses` ; sinon erreur avec la commande `sudo apt install` à lancer.
+  - Dossier privé `data/databases/<id>` (0700) : `init.sql` (0600), socket MySQL (dans `/tmp` si le chemin dépasse
+    100 caractères), `client.cnf` le temps d'une requête, `fichiers/` (`secure_file_priv`).
+  - MySQL : `mysqld --initialize-insecure` une fois (dossier `data/`), puis à chaque démarrage `--defaults-file=my.cnf`
+    (modifiable, écrit une fois) et, par-dessus, `--port`, `--bind-address` (`127.0.0.1` et `::1`, ou `*`),
+    `--socket`, `--init-file`, `--mysqlx=OFF`, `--partial-revokes=ON`, `--skip-name-resolve=ON`,
+    `--innodb-buffer-pool-size`. `init.sql` (`mysqlInitSql`) refixe le mot de passe de `root` (secret interne) et
+    d'`admin`@`%`, donne à `admin` les droits sur les données `ON *.* WITH GRANT OPTION` (sans `FILE`, `SUPER`,
+    `CREATE USER`, `PROCESS`, `SHUTDOWN`…) et les lui retire sur `mysql.*` et `sys.*` (révocations partielles) : il
+    ne peut pas se donner les droits de root. Requêtes du panel (liste et création des bases) : client `bin/mysql`
+    en root par le socket. Journaux mis en forme par `formatMysqlLog`.
+  - MongoDB : `mongod --auth --nounixsocket --bind_ip 127.0.0.1,::1` (ou `--bind_ip_all`)
+    `--wiredTigerCacheSizeGB`, `GLIBC_TUNABLES=glibc.pthread.rseq=0`. Client sans dépendance (`src/apps/mongo-wire.js` :
+    OP_MSG, BSON, SCRAM-SHA-256 avec vérification de la signature du serveur). Après chaque démarrage,
+    `ensureMongoUsers` crée le compte interne `astrapanel` (rôle root, exception « localhost » du premier compte) puis
+    crée `admin` ou réaligne son mot de passe. Journaux JSON de mongod rendus lisibles par `formatMongoLog` (étapes,
+    avertissements et erreurs ; le reste est tu).
+  - Arrêt : SIGTERM puis SIGKILL après 60 s (`DB_STOP_TIMEOUT`, sous les 90 s de `TimeoutStopSec`). Pas d'entrée
+    standard, de tâche autre que `deploy` ni d'import d'archive. Un changement de port, d'accès ou de cache redémarre
+    la base. Nouveau mot de passe (`POST /api/apps/:id/database/password`, droit `settings`) : `updateUser` en direct
+    (MongoDB), redémarrage (MySQL). Variables de test : `ASTRA_MONGODB_VERSIONS`, `ASTRA_MYSQL_DOWNLOADS`,
+    `ASTRA_MYSQL_GET`, `ASTRA_OS_RELEASE`, `ASTRA_CPUINFO`.
 - Ports attitrés : `app.extraPorts` (15 × `{ port, label, proto, open }`), bloc libre de préférence juste après le
   port du serveur (`allocateExtraPorts`, jamais 30120 ni un port d'une autre application, du SFTP ou d'une
   redirection), réservé au démarrage pour les serveurs plus anciens (`ensureExtraPorts`). `usedPorts()` les compte pour
@@ -286,6 +322,10 @@ install.sh           installation / mise à jour sur la machine
   l'application (et ignore un build npm dans ce cas) ; le panel refuse de démarrer quand `ASTRA_APP_ID` (donnée à
   toutes les applications) est présente, et l'application concernée est alors arrêtée sans relance ; enfin le verrou
   `data/panel.pid` empêche deux panels de tourner sur le même dossier de données.
+- **Bases de données** : elles n'écoutent que sur la machine (ou le réseau local si on le choisit), jamais via la box ni
+  le tunnel. Le compte `admin` montré dans le panel n'a aucun droit sur les tables système (MySQL) ; le compte
+  interne du panel n'est jamais affiché. Comme toute application, leurs fichiers sont lisibles par les autres
+  applications (même utilisateur système).
 - **Toutes les applications tournent sous le même utilisateur** : une application peut lire les fichiers des
   autres et la configuration du panel. N'hébergez que du code en lequel vous avez confiance.
 - N'ouvrez jamais le port 8080 sur votre box : pour administrer à distance, utilisez le domaine du panel via le

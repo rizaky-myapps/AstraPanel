@@ -12,18 +12,24 @@ const TYPES = [
   { id: 'node', title: 'Site Node.js', desc: 'Express, Fastify, Next.js… Le port est fourni via la variable PORT.', icon: 'globe', placeholder: 'Mon site' },
   { id: 'static', title: 'Site statique', desc: 'HTML / CSS / JS, ou le résultat d’un build (Vite, React…).', icon: 'layers', placeholder: 'Mon site' },
   { id: 'game', title: 'Serveur de jeu', desc: 'Minecraft (Paper, Forge, Vanilla) ou FiveM : le panel télécharge le serveur, puis le démarre. Choisissez le jeu à l’étape 2.', icon: 'cube', placeholder: 'Mon serveur' },
+  { id: 'database', title: 'Base de données', desc: 'MongoDB ou MySQL : le panel télécharge le serveur de base de données, crée le compte « admin » et le démarre. Choisissez le moteur à l’étape 2.', icon: 'database', placeholder: 'Ma base' },
   { id: 'nas', title: 'NAS', desc: 'Un dossier de stockage, sans programme : fichiers, SFTP et lecteur réseau. Réservé aux administrateurs.', icon: 'disk', placeholder: 'Mon NAS' },
 ];
 const GAMES = [
   { id: 'minecraft', title: 'Minecraft', desc: 'Java Edition · Paper, Forge, Vanilla', icon: 'cube' },
   { id: 'fivem', title: 'FiveM', desc: 'GTA V · txAdmin ou server.cfg', icon: 'car' },
 ];
+const ENGINES = [
+  { id: 'mongodb', title: 'MongoDB', desc: 'Sites et bots', icon: 'leaf', port: 27017 },
+  { id: 'mysql', title: 'MySQL', desc: 'Serveurs FiveM', icon: 'database', port: 3306 },
+];
 // types que ce compte peut créer (Paramètres → Utilisateurs) ; NAS : administrateurs seulement
-const allowedTypes = () => state.user?.perms?.createTypes || ['bot', 'node', 'static', 'minecraft', 'fivem'];
+const allowedTypes = () => state.user?.perms?.createTypes || ['bot', 'node', 'static', 'minecraft', 'fivem', 'mongodb', 'mysql'];
 // nom de domaine obligatoire pour ce compte (Paramètres → Utilisateurs → Permissions)
 const mustDomain = () => Boolean(state.user?.perms?.requireDomain);
 const domainNote = () => html`<span class="faint">(${mustDomain() ? 'obligatoire' : 'optionnel'})</span>`;
-const canCreate = (id) => (id === 'nas' ? isAdmin() : id === 'game' ? GAMES.some((g) => allowedTypes().includes(g.id)) : allowedTypes().includes(id));
+const canCreate = (id) =>
+  id === 'nas' ? isAdmin() : id === 'game' ? GAMES.some((g) => allowedTypes().includes(g.id)) : id === 'database' ? ENGINES.some((d) => allowedTypes().includes(d.id)) : allowedTypes().includes(id);
 
 const defaultStart = (type) => (type === 'static' ? '' : 'npm start');
 
@@ -39,6 +45,8 @@ export function renderNewApp(view) {
     type: types[0]?.id || 'bot',
     game: GAMES.find((g) => allowedTypes().includes(g.id))?.id || 'minecraft',
     fivem: { mode: 'txadmin', build: 'recommended', licenseKey: '', hostname: '', maxClients: 48 },
+    // base de données : moteur, version (série), accès, mémoire cache en Mo
+    db: { engine: ENGINES.find((d) => allowedTypes().includes(d.id))?.id || 'mongodb', series: 'latest', access: 'local', cacheMb: 256 },
     quotaGb: '',
     startCommand: defaultStart('bot'),
     startTouched: false,
@@ -57,6 +65,22 @@ export function renderNewApp(view) {
   let machine = null; // mémoire et cœurs de la machine, connus après le premier chargement des versions
   let fivem = null; // FiveM disponible sur cette machine (processeur x86-64) ?
   let nasSpace = null; // NAS : place libre du disque où il sera créé
+  const dbVersions = {}; // base de données : versions proposées par moteur ({ series, memory } ou { error })
+  const loadDbVersions = () => {
+    const engine = f.db.engine;
+    if (f.type !== 'database' || dbVersions[engine]) return;
+    dbVersions[engine] = { loading: true };
+    api
+      .get(`/databases/versions?engine=${engine}`)
+      .then((r) => (dbVersions[engine] = r))
+      .catch((err) => (dbVersions[engine] = { error: err.message }))
+      .finally(() => {
+        if (f.type === 'database' && f.db.engine === engine) {
+          keep();
+          render();
+        }
+      });
+  };
   const loadNasSpace = () => {
     if (f.type !== 'nas' || nasSpace) return;
     api
@@ -93,6 +117,9 @@ export function renderNewApp(view) {
     const isMc = isGame && f.game === 'minecraft';
     const isFx = isGame && f.game === 'fivem';
     const isNas = f.type === 'nas';
+    const isDb = f.type === 'database';
+    const engine = ENGINES.find((d) => d.id === f.db.engine);
+    const versions = dbVersions[f.db.engine];
     const hasPort = (f.type === 'node' || isStatic);
     const gameDisabled = (g) => !allowedTypes().includes(g.id) || (g.id === 'fivem' && fivem && !fivem.supported);
     setHTML(
@@ -166,6 +193,49 @@ export function renderNewApp(view) {
                     </div>
                     <div class="full error-text"></div>`
                 : ''}
+              ${isDb
+                ? html`<div class="field full">
+                      <label>Moteur ${tip('MongoDB : bases de documents (JSON), idéal pour un site ou un bot Node.js (mongoose). MySQL : bases SQL, celles qu’attendent les ressources FiveM (oxmysql, ESX, QBCore).')}</label>
+                      <div class="choices game-choices">
+                        ${ENGINES.map(
+                          (d) => html`<button type="button" class="choice ${d.id === f.db.engine ? 'selected' : ''}" data-engine="${d.id}" ${allowedTypes().includes(d.id) ? '' : 'disabled'} title="${allowedTypes().includes(d.id) ? '' : 'Votre compte ne peut pas créer ce type de base'}">
+                            <div class="t"><span class="app-icon ${d.id}">${icon(d.icon)}</span> ${d.title}</div>
+                            <div class="d">${d.desc}</div>
+                          </button>`,
+                        )}
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="db-series">Version ${tip(f.db.engine === 'mysql' ? 'Versions LTS (support long) de MySQL Community. Fixée à la création : « Déployer maintenant » installe ensuite les correctifs de cette version.' : 'Versions de MongoDB Community pour le système de cette machine. Fixée à la création : « Déployer maintenant » installe ensuite les correctifs de cette version.')}</label>
+                      <select id="db-series" name="dbSeries" ${versions?.series ? '' : 'disabled'}>
+                        ${versions?.series
+                          ? html`<option value="latest" ${f.db.series === 'latest' ? 'selected' : ''}>Dernière (${versions.series[0].version})</option>
+                              ${versions.series.map((v) => html`<option value="${v.series}" ${f.db.series === v.series ? 'selected' : ''}>${engine.title} ${v.series} (${v.version})</option>`)}`
+                          : html`<option>${versions?.error ? 'Indisponible' : 'Chargement…'}</option>`}
+                      </select>
+                      ${versions?.error ? html`<div class="error-text">${versions.error}</div>` : ''}
+                    </div>
+                    <div class="field">
+                      <label for="db-access">Accès ${tip('Cette machine : seules les applications du panel (sites, bots, serveurs FiveM) se connectent à la base. Réseau local : aussi les autres appareils de votre réseau (logiciel de gestion sur votre PC…). La base n’est jamais ouverte sur Internet.')}</label>
+                      <select id="db-access" name="dbAccess">
+                        <option value="local" ${f.db.access === 'local' ? 'selected' : ''}>Cette machine</option>
+                        <option value="lan" ${f.db.access === 'lan' ? 'selected' : ''}>Réseau local</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="db-cache">Mémoire cache ${tip(f.db.engine === 'mysql' ? 'Mémoire gardée pour les données les plus lues (innodb_buffer_pool_size). Plus elle est grande, plus la base est rapide, mais elle est prise sur la mémoire de la machine.' : 'Mémoire gardée pour les données les plus lues (cache WiredTiger). Plus elle est grande, plus la base est rapide, mais elle est prise sur la mémoire de la machine.')}</label>
+                      <div class="input-unit"><input id="db-cache" type="number" name="dbCache" value="${f.db.cacheMb}" min="128" ${versions?.memory ? html`max="${versions.memory}"` : ''} step="64" /><span>Mo</span></div>
+                    </div>
+                    <div class="field">
+                      <label for="db-port">Port ${tip(`Les applications se connectent à ce port (${engine.port} : port habituel de ${engine.title}). Laissez vide : le panel prend ${engine.port}, ou le suivant s’il est déjà pris.`)}</label>
+                      <input id="db-port" type="number" name="port" value="${f.port}" placeholder="Automatique (${engine.port})" min="1024" max="65535" />
+                    </div>
+                    <div class="full new-app-toggles">
+                      <label class="check">${toggle('autoRestart', f.autoRestart)}<span>Redémarrage automatique ${tip('Relance la base si elle s’arrête de façon inattendue.')}</span></label>
+                      <label class="check">${toggle('startOnBoot', f.startOnBoot)}<span>Démarrer avec la machine ${tip('Lance la base à chaque démarrage de la machine : vos sites et bots la retrouvent tout de suite.')}</span></label>
+                    </div>
+                    <div class="full error-text"></div>`
+                : ''}
               ${isNas
                 ? html`<div class="field">
                       <label for="nas-quota">Taille maximale ${tip('Place maximale du NAS, fixée à la création : elle ne pourra plus être changée. Les envois qui la dépasseraient sont refusés (onglet Fichiers, SFTP, lecteur réseau). Supprimer le NAS supprime aussi toutes ses données.')}</label>
@@ -194,13 +264,13 @@ export function renderNewApp(view) {
                     </div>
                     <div class="full error-text"></div>`
                 : ''}
-              ${isStatic || isGame || isNas
+              ${isStatic || isGame || isNas || isDb
                 ? ''
                 : html`<div class="field full">
                     <label>Commande de démarrage ${tip(html`Par exemple <code>node index.js</code>, plus léger que <code>npm start</code> (un seul processus au lieu de deux).`)}</label>
                     <input type="text" name="startCommand" class="mono" value="${f.startCommand}" spellcheck="false" />
                   </div>`}
-              ${isGame || isNas
+              ${isGame || isNas || isDb
                 ? ''
                 : html`<div class="field">
                       <label>Installation des dépendances ${tip('Lancée s’il y a un package.json. Laissez vide pour la désactiver.')}</label>
@@ -230,7 +300,7 @@ export function renderNewApp(view) {
                       ${domainPickerHTML(f.domains, { placeholder: 'www' })}
                     </div>`
                 : ''}
-              ${isGame || isNas
+              ${isGame || isNas || isDb
                 ? ''
                 : html`<div class="full new-app-toggles">
                       <label class="check">${toggle('autoRestart', f.autoRestart)}<span>Redémarrage automatique ${tip('Relance l’application si elle plante.')}</span></label>
@@ -240,7 +310,7 @@ export function renderNewApp(view) {
             </div>
             <div class="card-foot">
               <a class="btn btn-ghost" href="/home">Annuler</a>
-              <button class="btn btn-primary" type="submit">${icon('check')} ${isGame ? 'Créer le serveur' : isNas ? 'Créer le NAS' : 'Créer l’application'}</button>
+              <button class="btn btn-primary" type="submit">${icon('check')} ${isGame ? 'Créer le serveur' : isNas ? 'Créer le NAS' : isDb ? 'Créer la base' : 'Créer l’application'}</button>
             </div>
           </div>
         </form>`,
@@ -253,6 +323,7 @@ export function renderNewApp(view) {
   // serveur Minecraft : versions disponibles (et mémoire / cœurs de la machine pour les limites)
   const loadVersions = async () => {
     loadNasSpace();
+    loadDbVersions();
     if (f.type !== 'game' || f.game !== 'minecraft') return;
     const info = await fillVersions(root, f.mc.flavor);
     if (info && !machine) {
@@ -269,6 +340,17 @@ export function renderNewApp(view) {
     if (form?.querySelector('[name=fxMode]')) f.fivem = readFivemFields(form, f.fivem);
     const domains = form?.querySelector('[name=domains]');
     if (domains) f.domains = domains.value;
+    if (form?.querySelector('[name=dbAccess]')) f.db = readDbFields(form);
+  };
+  // base de données : valeurs des champs (la version n'est lue qu'une fois la liste chargée)
+  const readDbFields = (form) => {
+    const series = form.querySelector('[name=dbSeries]');
+    return {
+      ...f.db,
+      series: series && !series.disabled ? series.value : f.db.series,
+      access: form.querySelector('[name=dbAccess]').value,
+      cacheMb: form.querySelector('[name=dbCache]').value,
+    };
   };
 
   render();
@@ -318,6 +400,15 @@ export function renderNewApp(view) {
     if (game && !game.disabled && game.dataset.game !== f.game) {
       keep();
       f.game = game.dataset.game;
+      f.port = '';
+      render();
+      loadVersions();
+      return;
+    }
+    const engine = e.target.closest('[data-engine]');
+    if (engine && !engine.disabled && engine.dataset.engine !== f.db.engine) {
+      keep();
+      f.db = { ...f.db, engine: engine.dataset.engine, series: 'latest' };
       f.port = '';
       render();
       loadVersions();
@@ -386,6 +477,20 @@ export function renderNewApp(view) {
     const isMc = f.type === 'game' && f.game === 'minecraft';
     const isFx = f.type === 'game' && f.game === 'fivem';
     const isGame = f.type === 'game';
+    const isDb = f.type === 'database';
+    if (isDb) {
+      f.db = readDbFields(form);
+      if (dbVersions[f.db.engine]?.error) {
+        error.textContent = dbVersions[f.db.engine].error;
+        return;
+      }
+      const cache = Number(f.db.cacheMb);
+      const max = dbVersions[f.db.engine]?.memory;
+      if (!Number.isInteger(cache) || cache < 128 || (max && cache > max)) {
+        error.textContent = `Mémoire cache : de 128 Mo à ${max ? `${max} Mo (mémoire de la machine)` : 'la mémoire de la machine'}`;
+        return;
+      }
+    }
     if (isFx) {
       f.fivem = readFivemFields(form, f.fivem);
       if (f.fivem.mode === 'direct' && !f.fivem.licenseKey) {
@@ -404,20 +509,20 @@ export function renderNewApp(view) {
         return;
       }
     }
-    if (mustDomain() && f.type !== 'bot' && f.type !== 'nas' && !String(form.querySelector('[name=domains]')?.value || '').trim()) {
+    if (mustDomain() && f.type !== 'bot' && f.type !== 'nas' && !isDb && !String(form.querySelector('[name=domains]')?.value || '').trim()) {
       error.textContent = 'Ajoutez un nom de domaine : il est obligatoire pour votre compte';
       return;
     }
     const body = {
       name: f.name,
-      type: isGame ? f.game : f.type,
+      type: isGame ? f.game : isDb ? f.db.engine : f.type,
       source: 'empty',
       installCommand: f.installCommand,
       buildCommand: f.buildCommand,
       autoRestart: f.autoRestart,
       startOnBoot: f.startOnBoot,
     };
-    if (isGame || f.type === 'nas') {
+    if (isGame || isDb || f.type === 'nas') {
       delete body.installCommand;
       delete body.buildCommand;
     }
@@ -434,6 +539,8 @@ export function renderNewApp(view) {
       Object.assign(body, { mc: { ...f.mc, eula: true }, port: f.port || null, domains: f.domains, start: true });
     } else if (isFx) {
       Object.assign(body, { fivem: f.fivem, port: f.port || null, domains: f.domains, start: true });
+    } else if (isDb) {
+      Object.assign(body, { db: { series: f.db.series, access: f.db.access, cacheMb: Number(f.db.cacheMb) }, port: f.port || null, start: true });
     } else {
       if (f.type !== 'static') body.startCommand = f.startCommand;
       if (f.type === 'static') Object.assign(body, { staticDir: f.staticDir, spa: f.spa });
@@ -444,7 +551,7 @@ export function renderNewApp(view) {
     // écran flouté pendant la création ; il disparaît une fois l'application ouverte
     const labels = ['Création de l’application', 'Ouverture de l’application'];
     const screen = openOverlay('Création de l’application');
-    const typeLabel = isGame ? `Serveur ${GAMES.find((g) => g.id === f.game)?.title || ''}` : TYPES.find((t) => t.id === f.type)?.title || '';
+    const typeLabel = isGame ? `Serveur ${GAMES.find((g) => g.id === f.game)?.title || ''}` : isDb ? `Base ${ENGINES.find((d) => d.id === f.db.engine)?.title || ''}` : TYPES.find((t) => t.id === f.type)?.title || '';
     const show = (index, percent, detail) =>
       screen.render({ title: 'Création de l’application', subtitle: html`<b>${f.name.trim()}</b> · ${typeLabel}`, percent, detail, steps: stepsAt(labels, index) });
     show(0, 25, 'Création du dossier et de la configuration…');
@@ -456,7 +563,7 @@ export function renderNewApp(view) {
       // l'écran reste visible un court instant (pas de clignotement), puis l'application s'ouvre et l'écran disparaît
       await new Promise((r) => setTimeout(r, Math.max(0, 700 - (Date.now() - screen.startedAt))));
       // dossier vide : on y dépose le code ; serveur Minecraft : son installation se suit dans la console
-      navigate(`/apps/${app.id}/${isGame ? 'console' : 'files'}`);
+      navigate(`/apps/${app.id}/${isGame || isDb ? 'console' : 'files'}`);
       toast(`« ${app.name} » a été créée`);
       setTimeout(() => screen.close(), 250);
     } catch (err) {

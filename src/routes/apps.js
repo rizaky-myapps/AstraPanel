@@ -8,6 +8,7 @@ import { HttpError, readBody, receiveToFile, streamLog } from '../http/util.js';
 import { RANGE_LIST } from '../metrics.js';
 import { FLAVORS, listVersions, machineCores, machineMemory } from '../apps/minecraft.js';
 import { FIVEM_BUILDS, FIVEM_MODES, fivemSupported } from '../apps/fivem.js';
+import { DB_LABELS, listSeries } from '../apps/database.js';
 import { accountPerms, fieldsPerms } from '../perms.js';
 import { deepSubdomain, domainOwner, normalizeDomains } from '../domains.js';
 import { statfs } from 'node:fs/promises';
@@ -150,6 +151,15 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
 
   // FiveM : disponible sur cette machine ? (FXServer n'existe que pour x86-64)
   router.get('/api/fivem', () => ({ supported: fivemSupported(), arch: process.arch, modes: FIVEM_MODES, builds: FIVEM_BUILDS }));
+  // Bases de données : versions proposées pour cette machine (MongoDB : par série ; MySQL : séries LTS)
+  router.get('/api/databases/versions', async (ctx) => {
+    const engine = q(ctx, 'engine');
+    return { engine, label: DB_LABELS[engine], series: await listSeries(engine), memory: Math.floor(os.totalmem() / 1048576) };
+  });
+  // Onglet Connexion d'une base : identifiants, bases existantes ; création d'une base MySQL ; nouveau mot de passe
+  router.get('/api/apps/:id/database', (ctx) => apps.databaseInfo(ctx.params.id));
+  router.post('/api/apps/:id/database/databases', async (ctx) => apps.createDatabase(ctx.params.id, (await ctx.json()).name));
+  router.post('/api/apps/:id/database/password', (ctx) => apps.newDatabasePassword(ctx.params.id));
 
   router.get('/api/domains', async (ctx) => ({ domains: await rootDomains(ctx.user) }));
 

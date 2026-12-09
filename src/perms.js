@@ -24,6 +24,9 @@ const ROUTE_PERMS = [
   [/^\/api\/apps\/:id\/(tasks|archive|webhook)/, () => 'deploy'],
   [/^\/api\/apps\/:id\/(metrics|storage-stats)$/, () => 'stats'],
   [/^\/api\/apps\/:id\/ports/, (method) => (method === 'GET' ? null : 'settings')],
+  // base de données : identifiants et bases (droit « variables » : ce sont des secrets) ; nouveau mot de passe : réglage
+  [/^\/api\/apps\/:id\/database\/password$/, () => 'settings'],
+  [/^\/api\/apps\/:id\/database/, () => 'env'],
 ];
 export function routePerm(method, pattern) {
   for (const [re, perm] of ROUTE_PERMS) if (re.test(pattern)) return perm(method);
@@ -38,7 +41,7 @@ export function fieldsPerms(input = {}) {
 }
 
 // ---- Droits d'un compte (créer des applications, limites…) ---------------------------------------------
-export const CREATE_TYPES = ['bot', 'node', 'static', 'minecraft', 'fivem'];
+export const CREATE_TYPES = ['bot', 'node', 'static', 'minecraft', 'fivem', 'mongodb', 'mysql'];
 // par défaut, comme avant les permissions : tout créer, sans limite, accès SFTP / lecteur réseau, statistiques
 export const ACCOUNT_DEFAULTS = { createTypes: CREATE_TYPES, maxApps: 0, maxServers: 0, maxServerRam: 0, maxServerCores: 0, remoteFiles: true, systemStats: true, deleteOwn: false, requireDomain: false };
 export const ACCOUNT_LABELS = {

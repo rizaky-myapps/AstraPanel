@@ -6833,6 +6833,47 @@ select option {
 .app-icon.game {
   color: #a78bfa;
 }
+/* ---- Onglet Connexion d'une base : valeur + boutons copier / afficher ---- */
+.db-value {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.db-value code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.db-table td:first-child {
+  width: 200px;
+}
+.db-create {
+  margin-top: 14px;
+}
+.db-create input {
+  flex: 1;
+  min-width: 0;
+  max-width: 320px;
+}
+/* ---- Bases de données : vert feuille (MongoDB), bleu dauphin (MySQL) ---- */
+.app-icon.mongodb {
+  color: #22c55e;
+}
+.app-tile-icon.type-mongodb,
+.tone-mongodb {
+  background: linear-gradient(135deg, #22c55e, #14532d);
+}
+.app-icon.mysql {
+  color: #38bdf8;
+}
+.app-tile-icon.type-mysql,
+.tone-mysql {
+  background: linear-gradient(135deg, #38bdf8, #c2410c);
+}
+.app-icon.database {
+  color: #2dd4bf;
+}
 /* champ avec unité (mémoire en Go…) */
 .input-unit {
   position: relative;

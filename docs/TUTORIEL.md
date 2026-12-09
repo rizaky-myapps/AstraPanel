@@ -17,13 +17,14 @@ ARM ou serveur loué (VPS) chez un hébergeur.
 7. [Héberger un bot Discord](#7-héberger-un-bot-discord)
 8. [Héberger un site web](#8-héberger-un-site-web)
 9. [Héberger un serveur de jeu (Minecraft, FiveM)](#9-héberger-un-serveur-de-jeu-minecraft-fivem)
-10. [Gérer les fichiers d'une application](#10-gérer-les-fichiers-dune-application)
-11. [Mettre vos sites en ligne sur Internet](#11-mettre-vos-sites-en-ligne-sur-internet)
-12. [Déploiement automatique depuis GitHub](#12-déploiement-automatique-depuis-github)
-13. [Utilisateurs et grades](#13-utilisateurs-et-grades)
-14. [Sécuriser la machine](#14-sécuriser-la-machine)
-15. [Entretien : mises à jour, sauvegardes, journaux](#15-entretien--mises-à-jour-sauvegardes-journaux)
-16. [Dépannage](#16-dépannage)
+10. [Héberger une base de données (MongoDB, MySQL)](#10-héberger-une-base-de-données-mongodb-mysql)
+11. [Gérer les fichiers d'une application](#11-gérer-les-fichiers-dune-application)
+12. [Mettre vos sites en ligne sur Internet](#12-mettre-vos-sites-en-ligne-sur-internet)
+13. [Déploiement automatique depuis GitHub](#13-déploiement-automatique-depuis-github)
+14. [Utilisateurs et grades](#14-utilisateurs-et-grades)
+15. [Sécuriser la machine](#15-sécuriser-la-machine)
+16. [Entretien : mises à jour, sauvegardes, journaux](#16-entretien--mises-à-jour-sauvegardes-journaux)
+17. [Dépannage](#17-dépannage)
 
 ---
 
@@ -38,7 +39,7 @@ ARM ou serveur loué (VPS) chez un hébergeur.
 | Réseau | Un câble Ethernet relié à votre box (plus stable que le Wi-Fi), ou la connexion de votre VPS. |
 | Un ordinateur | Pour vous connecter à la machine en SSH et utiliser le panel depuis votre navigateur. |
 
-Pour la mise en ligne (étape 11), il vous faudra aussi un **nom de domaine** (une dizaine d'euros par an chez
+Pour la mise en ligne (étape 12), il vous faudra aussi un **nom de domaine** (une dizaine d'euros par an chez
 OVHcloud, Gandi, Infomaniak, Cloudflare…). Les sous-domaines gratuits de type DuckDNS ne conviennent pas.
 
 ## 2. Préparer la machine
@@ -156,7 +157,7 @@ Le script, qui prend quelques minutes :
 - crée l'utilisateur système `astrapanel`, qui fera tourner le panel et vos applications sans droits administrateur ;
 - copie le panel dans `/opt/astrapanel` et crée le service `astrapanel` qui démarre avec la machine ;
 - installe le petit service `astrapanel-update`, qui permettra de **mettre le panel à jour depuis son interface**
-  (plus besoin de SSH, voir l'étape 15).
+  (plus besoin de SSH, voir l'étape 16).
 
 À la fin, le script affiche l'adresse du panel et un **jeton d'installation** :
 
@@ -186,7 +187,7 @@ Le script, qui prend quelques minutes :
    ```
 
 3. Choisissez votre nom d'utilisateur et un mot de passe solide (8 caractères minimum). Ce premier compte est le
-   compte **Master** : un administrateur qui ne peut être ni supprimé ni rétrogradé (voir l'étape 13 pour ajouter
+   compte **Master** : un administrateur qui ne peut être ni supprimé ni rétrogradé (voir l'étape 14 pour ajouter
    d'autres personnes).
 
 L'écran de connexion affiche l'heure et la date, comme l'écran de verrouillage d'un téléphone. Une fois connecté, le
@@ -220,7 +221,7 @@ panel se présente comme le **bureau d'un système d'exploitation** :
 - le panel a un **thème sombre et un thème clair**, qui se remplacent en **fondu** : par défaut (et pour tout
   nouveau compte) il est en **automatique** et suit le réglage de votre appareil. Le fond d'écran est un **dégradé
   flouté** entre les deux couleurs de l'apparence choisie ; **Mon compte → Apparence** (menu du compte, en haut à droite) permet aussi de
-  choisir la couleur du panel et du fond d'écran (voir l'étape 13).
+  choisir la couleur du panel et du fond d'écran (voir l'étape 14).
 
 Le **tableau de bord** (adresse `/home`) est le bureau lui-même, sans fenêtre : ses widgets sont posés sur le fond
 d'écran :
@@ -370,7 +371,7 @@ Dans l'onglet **Paramètres** de chaque application, deux interrupteurs règlent
   remet toujours chaque application dans l'état où elle était).
 
 Pour modifier le bot, ouvrez l'onglet **Fichiers**, double-cliquez sur `index.js`, éditez puis **Enregistrer** (ou
-Ctrl+S), et cliquez sur **Redémarrer** (voir l'étape 10 pour tout ce que permet le gestionnaire de fichiers).
+Ctrl+S), et cliquez sur **Redémarrer** (voir l'étape 11 pour tout ce que permet le gestionnaire de fichiers).
 
 **Bot musical / vocal** : installez ffmpeg sur la machine, puis redéployez le bot :
 
@@ -579,7 +580,77 @@ avec une IPv4 partagée. Aucune autre application ne peut les prendre.
   sous-domaine (`*.mondomaine.fr`), et un nom à deux niveaux comme `txadmin.rp.mondomaine.fr` serait refusé en HTTPS
   (sauf avec l'option payante *Advanced Certificate Manager*). Le panel le signale en vérifiant le nom.
 
-## 10. Gérer les fichiers d'une application
+## 10. Héberger une base de données (MongoDB, MySQL)
+
+AstraPanel crée aussi des **bases de données** pour vos applications : **MongoDB**, surtout pour les sites et les bots
+Node.js (avec mongoose, par exemple), et **MySQL**, celle qu'attendent les serveurs FiveM (oxmysql, ESX, QBCore,
+recettes txAdmin). Le panel télécharge le serveur officiel (MongoDB Community, MySQL Community), le règle, crée le
+compte `admin` et le démarre : rien à installer avec `apt`.
+
+### 10.1 Créer la base
+
+1. **Nouvelle application** → **Type d'application** : **Base de données**.
+2. **Moteur** : **MongoDB** (sites et bots) ou **MySQL** (serveurs FiveM).
+3. **Version** : laissez **Dernière**, ou choisissez une version précise (MySQL : versions LTS, à support long). Elle
+   est fixée à la création ; **Déploiement → Mettre à jour le serveur** installe ensuite ses correctifs.
+4. **Accès** : **Cette machine** (conseillé : seules les applications du panel s'y connectent) ou **Réseau local**
+   (aussi vos autres appareils, pour un logiciel comme MongoDB Compass, HeidiSQL ou DBeaver). La base n'est
+   **jamais** ouverte sur Internet : son port n'est pas ouvert dans la box et elle ne peut pas avoir de nom de domaine.
+5. **Mémoire cache** : mémoire gardée pour les données les plus lues (256 Mo suffisent pour commencer).
+6. **Port** : laissez vide (27017 pour MongoDB, 3306 pour MySQL, ou le suivant s'il est déjà pris).
+7. **Créer la base** : la console montre le téléchargement puis le démarrage. Le premier lancement de MySQL prend
+   quelques secondes de plus (création des fichiers de la base).
+
+Le programme est téléchargé une seule fois par version : deux bases de la même version le partagent. Sur Ubuntu 24.04,
+MySQL a besoin de la bibliothèque `libaio`, que le panel récupère tout seul ; s'il en manque une autre, la console
+donne la commande à lancer dans le **Shell** (`sudo apt install …`).
+
+MongoDB 5 et plus demande un processeur récent : **AVX** sur PC, **ARMv8.2** sur carte ARM (Raspberry Pi 5 oui,
+Raspberry Pi 4 non). Sans lui, aucune version n'est proposée.
+
+### 10.2 Se connecter à la base
+
+L'onglet **Connexion** (le premier onglet de la base) donne tout ce qu'il faut :
+
+- **Hôte** `127.0.0.1` et **Port** : pour les applications du panel (même machine) ;
+- **Réseau local** (accès « Réseau local ») : l'adresse à utiliser depuis un autre appareil ;
+- **Utilisateur** `admin` et **Mot de passe** (l'œil l'affiche, l'icône de copie le copie) ;
+- **Chaîne de connexion** prête à coller.
+
+Exemples :
+
+- **Bot ou site Node.js avec MongoDB** : dans l'onglet **Variables** de votre application, ajoutez
+  `MONGODB_URI=mongodb://admin:<mot de passe>@127.0.0.1:27017/monbot?authSource=admin`, puis dans le code
+  `await mongoose.connect(process.env.MONGODB_URI)`. Remplacez `monbot` par le nom de votre base : MongoDB la crée à
+  la première écriture.
+- **Serveur FiveM avec MySQL** : dans **Connexion → Bases**, créez la base `fivem` (**Créer la base**), puis copiez la
+  ligne **FiveM (server.cfg)** dans le `server.cfg` du serveur FiveM (onglet **Fichiers** du serveur) :
+  `set mysql_connection_string "mysql://admin:<mot de passe>@127.0.0.1:3306/fivem?charset=utf8mb4"`. Avec txAdmin, la
+  recette (ESX, QBCore…) demande les mêmes informations à l'installation : hôte `127.0.0.1`, port, utilisateur
+  `admin`, mot de passe et base `fivem`.
+
+Le compte `admin` a tous les droits sur vos bases (bases, tables, comptes pour vos applications), mais pas sur les
+bases système du serveur. Le panel garde son propre compte interne, jamais affiché.
+
+**Nouveau mot de passe** (droit « Modifier les paramètres ») : l'ancien cesse de fonctionner tout de suite (MySQL
+redémarre pour l'appliquer) ; mettez-le à jour dans vos applications.
+
+### 10.3 Gérer la base
+
+- **Console** : journaux du serveur (démarrage, avertissements, erreurs). Une base ne lit pas de commandes : utilisez
+  vos outils habituels (mongosh, client mysql, Compass, HeidiSQL…).
+- **Paramètres** : port, accès, mémoire cache (la base redémarre pour les appliquer), redémarrage automatique,
+  démarrage avec la machine. MySQL : le fichier `my.cnf` du dossier de la base (onglet **Fichiers**) accepte d'autres
+  réglages, lus au démarrage.
+- **Arrêter** : la base écrit ses données sur le disque avant de s'arrêter (jusqu'à une minute pour une grosse base) ;
+  évitez **Forcer l'arrêt**.
+- **Sauvegarde** : les données sont dans le dossier `data` de la base. Arrêtez la base avant de copier ce dossier, ou
+  utilisez `mongodump` / `mysqldump`. Une archive ne s'importe pas dans une base (ses fichiers sont écrits par son
+  serveur seulement).
+- **Supprimer** la base efface toutes ses données.
+- **Utilisateurs** : le droit « Voir les identifiants (Connexion) » donne l'onglet Connexion à un membre.
+
+## 11. Gérer les fichiers d'une application
 
 L'onglet **Fichiers** de chaque application est un gestionnaire de fichiers complet :
 
@@ -687,7 +758,7 @@ fichiers. L'adresse sans application (par exemple `https://disque.monsite.fr:584
 toutes vos applications.
 
 **Régler l'accès direct (administrateurs).** Il faut le tunnel Cloudflare en mode **« Géré depuis le panel »**
-(chapitre 11) : le panel s'en sert pour créer les noms chez Cloudflare et pour prouver à Let's Encrypt que le domaine
+(chapitre 12) : le panel s'en sert pour créer les noms chez Cloudflare et pour prouver à Let's Encrypt que le domaine
 est à vous.
 
 1. **Paramètres → Général → Lecteur réseau → Accès direct** : choisissez un domaine, par exemple
@@ -720,7 +791,7 @@ est à vous.
   d'identification** de Windows (Informations d'identification Windows).
 - **Paramètres → Général → Lecteur réseau** (administrateurs) l'active ou le désactive.
 
-## 11. Mettre vos sites en ligne sur Internet
+## 12. Mettre vos sites en ligne sur Internet
 
 AstraPanel publie vos sites sur Internet grâce au **tunnel Cloudflare** intégré : la machine ouvre elle-même une
 connexion sortante vers Cloudflare, qui lui transmet les visites. **Aucun port à ouvrir sur votre box**, votre adresse
@@ -744,12 +815,12 @@ En résumé, avec le mode recommandé (« Géré depuis le panel ») :
 
 Le tunnel démarre automatiquement en même temps que le panel, à chaque démarrage de la machine.
 
-## 12. Déploiement automatique depuis GitHub
+## 13. Déploiement automatique depuis GitHub
 
 Pour qu'un `git push` mette automatiquement le site ou le bot à jour :
 
 1. L'application doit avoir un **dépôt Git** configuré (onglet **Déploiement**).
-2. Le panel doit être joignable depuis Internet (domaine du panel via le tunnel Cloudflare, voir l'étape 11).
+2. Le panel doit être joignable depuis Internet (domaine du panel via le tunnel Cloudflare, voir l'étape 12).
 3. Dans l'onglet **Déploiement**, copiez l'**adresse du webhook**.
 4. Sur GitHub : dépôt → **Settings** → **Webhooks** → **Add webhook**
    - *Payload URL* : l'adresse copiée
@@ -805,7 +876,7 @@ Le bouton **Redeliver** de GitHub renvoie le même appel : pratique pour tester 
   Ajoutez la clé affichée dans GitHub (dépôt → Settings → **Deploy keys**) et utilisez l'URL SSH du dépôt :
   `git@github.com:moi/mon-bot.git`.
 
-## 13. Utilisateurs et grades
+## 14. Utilisateurs et grades
 
 AstraPanel a deux grades :
 
@@ -901,7 +972,7 @@ par type d'action, ou cherchez un nom de fichier, un domaine, une IP. L'icône h
 Les mots de passe, les jetons et les valeurs des variables d'environnement ne sont jamais enregistrés (seulement les
 noms des variables modifiées). Les 10 000 dernières actions sont conservées dans `/opt/astrapanel/data/audit.log`.
 
-## 14. Sécuriser la machine
+## 15. Sécuriser la machine
 
 - **Panel** : mots de passe solides, et **jamais de redirection du port 8080** sur la box (sur un VPS : port 8080
   fermé au public, voir le pare-feu ci-dessous). Pour administrer à distance : domaine du panel en HTTPS via le
@@ -945,7 +1016,7 @@ noms des variables modifiées). Les 10 000 dernières actions sont conservées d
 - **SSH** : préférez une connexion par clé (`ssh-copy-id admin@<ip-de-la-machine>` depuis un ordinateur Linux ou macOS), puis
   désactivez l'authentification par mot de passe dans `/etc/ssh/sshd_config` (`PasswordAuthentication no`).
 
-## 15. Entretien : mises à jour, sauvegardes, journaux
+## 16. Entretien : mises à jour, sauvegardes, journaux
 
 **Mettre à jour AstraPanel depuis le panel.** En continu (toutes les **30 secondes**), le panel regarde la branche
 `AstraPanel-Latest` sur GitHub et lit la version écrite dans son `package.json`. Si elle est plus récente que la
@@ -1068,7 +1139,7 @@ sudo astrapanel-cli reset-password admin
 sudo ./uninstall.sh
 ```
 
-## 16. Dépannage
+## 17. Dépannage
 
 **Le panel ne s'affiche pas.** Vérifiez qu'il tourne et lisez ses derniers messages :
 
@@ -1160,7 +1231,7 @@ sudo journalctl -u astrapanel-update -n 50
 ```
 
 **Un `git push` ne redéploie pas l'application.** Ouvrez l'onglet **Déploiement** : la liste **Derniers appels
-reçus** indique si GitHub a appelé le panel et ce qui s'est passé (voir l'[étape 12](#12-déploiement-automatique-depuis-github)).
+reçus** indique si GitHub a appelé le panel et ce qui s'est passé (voir l'[étape 13](#13-déploiement-automatique-depuis-github)).
 L'erreur « git fetch a échoué : dépôt privé » signifie que le panel n'a pas le droit de lire le dépôt : ajoutez un
 jeton dans l'URL ou une clé de déploiement SSH.
 

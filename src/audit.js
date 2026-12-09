@@ -6,7 +6,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 
 const KEEP = 10_000; // entrées conservées
 const ROLE = { admin: 'Administrateur', user: 'Utilisateur' };
-const TYPE = { bot: 'bot Discord', node: 'site Node.js', static: 'site statique' };
+const TYPE = { bot: 'bot Discord', node: 'site Node.js', static: 'site statique', minecraft: 'serveur Minecraft', fivem: 'serveur FiveM', nas: 'NAS', mongodb: 'base MongoDB', mysql: 'base MySQL' };
 const TASKS = { deploy: 'Déploiement', install: 'Installation des dépendances', build: 'Build' };
 const FIELDS = {
   name: 'nom',
@@ -42,6 +42,10 @@ function appChanges(body = {}) {
   }
   if ('domains' in body) parts.push(`domaines : ${list(body.domains) || 'aucun'}`);
   if ('env' in body) parts.push(`variables : ${list(Object.keys(body.env || {}), 8) || 'aucune'}`);
+  if (body.db && typeof body.db === 'object') {
+    if ('access' in body.db) parts.push(`accès : ${body.db.access === 'lan' ? 'réseau local' : 'cette machine'}`);
+    if ('cacheMb' in body.db) parts.push(`mémoire cache : ${short(body.db.cacheMb, 12)} Mo`);
+  }
   return parts.join(' · ');
 }
 
@@ -65,6 +69,8 @@ const ACTIONS = {
   'PATCH /api/apps/:id/ports': () => ({ label: 'Ports attitrés modifiés' }),
   'PATCH /api/apps/:id/ports/open': (c) => ({ label: c.body?.open ? 'Port ouvert dans la box' : 'Port fermé dans la box', detail: `port ${c.body?.port}` }),
   'POST /api/apps/:id/webhook': () => ({ label: 'Nouvelle adresse de webhook' }),
+  'POST /api/apps/:id/database/databases': (c) => ({ label: 'Base créée', detail: short(c.body?.name, 64) }),
+  'POST /api/apps/:id/database/password': () => ({ label: 'Nouveau mot de passe de la base' }),
   'POST /api/apps/:id/archive': (c) => ({
     label: 'Import d’une archive',
     detail: list([c.query.get('filename'), c.query.get('clean') === '1' && 'dossier vidé avant', c.query.get('deploy') === '1' && 'puis déploiement'].filter(Boolean)),

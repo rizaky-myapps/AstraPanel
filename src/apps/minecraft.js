@@ -174,11 +174,11 @@ export async function resolveServer(flavor, wanted = 'latest', signal) {
 }
 
 // ---- Téléchargement avec progression et vérification ------------------------------------------------------
-export async function download(url, file, { log, label, sha256 = null, sha1 = null, signal } = {}) {
+export async function download(url, file, { log, label, sha256 = null, sha1 = null, md5 = null, signal } = {}) {
   const res = await fetch(url, { headers: HEADERS, signal, redirect: 'follow' });
   if (!res.ok || !res.body) throw new Error(`téléchargement impossible (${res.status}) : ${label}`);
   const total = Number(res.headers.get('content-length')) || 0;
-  const hash = sha256 ? crypto.createHash('sha256') : sha1 ? crypto.createHash('sha1') : null;
+  const hash = sha256 ? crypto.createHash('sha256') : sha1 ? crypto.createHash('sha1') : md5 ? crypto.createHash('md5') : null;
   const tmp = `${file}.part`;
   await mkdir(path.dirname(file), { recursive: true });
   const out = createWriteStream(tmp);
@@ -202,7 +202,7 @@ export async function download(url, file, { log, label, sha256 = null, sha1 = nu
     throw err;
   }
   const digest = hash?.digest('hex');
-  if (digest && digest !== (sha256 || sha1).toLowerCase()) {
+  if (digest && digest !== (sha256 || sha1 || md5).toLowerCase()) {
     await rm(tmp, { force: true });
     throw new Error(`fichier corrompu (empreinte incorrecte) : ${label}`);
   }

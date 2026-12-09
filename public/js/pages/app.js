@@ -11,6 +11,7 @@ import {
   $,
   avatar,
   pageHero,
+  DB_ENGINES,
   TYPE_INFO,
   confirmDialog,
   copyText,
@@ -23,6 +24,7 @@ import {
   formatLogTime,
   html,
   icon,
+  isDatabase,
   isGame,
   localUrl,
   modal,
@@ -37,12 +39,14 @@ import {
 } from '../ui.js';
 import { navigate, refreshRoute } from '../router.js';
 
-// perm : droit nécessaire (onglet masqué sans lui) ; games : serveurs de jeux seulement. Un NAS n'a ni console, ni
-// variables, ni déploiement (ses droits les excluent) : Fichiers, Paramètres, Utilisateurs, Statistiques.
+// perm : droit nécessaire (onglet masqué sans lui) ; games : serveurs de jeux seulement ; db : bases de données
+// seulement (true) ou jamais (false). Un NAS n'a ni console, ni variables, ni déploiement (ses droits les excluent) :
+// Fichiers, Paramètres, Utilisateurs, Statistiques. Une base : Connexion (droit « variables ») au lieu de Variables.
 const TABS = [
+  { id: 'connection', label: 'Connexion', icon: 'key', perm: 'env', db: true },
   { id: 'console', label: 'Console', icon: 'terminal', perm: 'console' },
   { id: 'files', label: 'Fichiers', icon: 'folder', perm: 'files' },
-  { id: 'env', label: 'Variables', icon: 'key', perm: 'env' },
+  { id: 'env', label: 'Variables', icon: 'key', perm: 'env', db: false },
   { id: 'deploy', label: 'Déploiement', icon: 'upload', perm: 'deploy' },
   { id: 'settings', label: 'Paramètres', icon: 'sliders' },
   { id: 'ports', label: 'Ports', icon: 'router', games: true },
@@ -50,7 +54,7 @@ const TABS = [
   { id: 'stats', label: 'Statistiques', icon: 'activity', perm: 'stats' },
 ];
 const can = (app, perm) => app.access?.perms?.[perm] !== false;
-const tabsFor = (app) => TABS.filter((t) => (!t.perm || can(app, t.perm)) && (!t.games || isGame(app.type)));
+const tabsFor = (app) => TABS.filter((t) => (!t.perm || can(app, t.perm)) && (!t.games || isGame(app.type)) && (t.db === undefined || t.db === isDatabase(app.type)));
 
 // Dernier onglet ouvert : on le garde en passant d'une application à l'autre (barre latérale, journal…).
 const TAB_KEY = 'astra.app-tab';
@@ -133,7 +137,7 @@ export function renderApp(view, page, id, tab) {
     if (button) withBusy(button, () => api.post(`/apps/${id}/tasks/cancel`));
   });
 
-  const renderers = { console: consoleTab, stats: app.type === 'nas' ? nasStatsTab : statsTab, files: filesTab, env: envTab, deploy: deployTab, settings: settingsTab, ports: portsTab, users: usersTab };
+  const renderers = { connection: connectionTab, console: consoleTab, stats: app.type === 'nas' ? nasStatsTab : statsTab, files: filesTab, env: envTab, deploy: deployTab, settings: settingsTab, ports: portsTab, users: usersTab };
   renderers[tab]($('#tab', root), page, app);
 }
 
@@ -149,6 +153,8 @@ function renderHeader(el, app) {
   const pills = [html`<span class="desk-pill">${icon(type.icon)} ${type.label}</span>`];
   if (app.type === 'minecraft' && app.mcInstalled) pills.push(html`<span class="desk-pill">${icon('box')} ${app.mcInstalled.flavor === 'forge' ? `Forge ${app.mcInstalled.build} ·` : FLAVOR_LABELS[app.mcInstalled.flavor] || ''} ${app.mcInstalled.version}</span>`);
   if (app.type === 'fivem' && app.fivemInstalled) pills.push(html`<span class="desk-pill">${icon('box')} FXServer ${app.fivemInstalled.build}${app.fivem?.mode === 'txadmin' ? ' · txAdmin' : ''}</span>`);
+  if (isDatabase(app.type) && app.dbInstalled) pills.push(html`<span class="desk-pill">${icon('box')} ${DB_ENGINES[app.type]} ${app.dbInstalled.version}</span>`);
+  if (isDatabase(app.type)) pills.push(html`<span class="desk-pill">${icon(app.db?.access === 'lan' ? 'router' : 'lock')} ${app.db?.access === 'lan' ? 'réseau local' : 'cette machine'}</span>`);
   if (app.port) pills.push(html`<span class="desk-pill">${icon('link')} port ${app.port}</span>`);
   if (running) {
     pills.push(html`<span class="desk-pill">${icon('clock')} depuis ${formatDuration(Date.now() - rt.startedAt)}</span>`);
@@ -179,7 +185,7 @@ function renderHeader(el, app) {
       : app.type === 'fivem' && app.port
         ? `${app.domains[0] || host}${app.port === 30120 ? '' : `:${app.port}`}`
         : '';
-  const url = isGame(app.type) || app.type === 'nas' ? '' : localUrl(app);
+  const url = isGame(app.type) || isDatabase(app.type) || app.type === 'nas' ? '' : localUrl(app);
   // liens vers le site : pas pour un serveur de jeu (son domaine se copie, il ne s'ouvre pas dans le navigateur)
   const siteDomains = isGame(app.type) ? [] : app.domains;
   // FiveM avec txAdmin : son interface web, sur le premier port attitré (réseau local)
@@ -241,6 +247,207 @@ function renderBusy(el, app) {
   );
 }
 
+// ---- Connexion d'une base de données -------------------------------------------------------------------
+// Identifiants du compte « admin », adresses (cette machine, réseau local), chaînes de connexion prêtes à coller
+// dans un .env ou un server.cfg, et bases existantes (création d'une base pour MySQL)
+async function connectionTab(el, page, app) {
+  const engine = DB_ENGINES[app.type];
+  const mongo = app.type === 'mongodb';
+  let info = null;
+  let reveal = false; // mot de passe affiché en clair
+  let timer = null;
+  page.onCleanup(() => clearTimeout(timer));
+
+  const load = async () => {
+    clearTimeout(timer);
+    try {
+      info = await api.get(`/apps/${app.id}/database`);
+    } catch (err) {
+      info = { failed: err.message };
+    }
+    if (!page.active) return;
+    draw();
+    // juste démarrée : elle accepte les connexions dans quelques secondes
+    if (info.starting) timer = setTimeout(load, 3000);
+  };
+
+  // base utilisée dans les exemples : la première existante (MySQL), sinon « fivem » ; MongoDB : « mabase »
+  const sampleDb = () => (mongo ? 'mabase' : info.databases?.[0]?.name || 'fivem');
+  const uri = (host, password) =>
+    mongo
+      ? `mongodb://${info.user}:${password}@${host}:${info.port}/${sampleDb()}?authSource=admin`
+      : `mysql://${info.user}:${password}@${host}:${info.port}/${sampleDb()}?charset=utf8mb4`;
+  const hidden = '••••••••••••';
+  const secret = (value) => (reveal ? value : value.replace(info.password, hidden));
+  const copyRow = (label, value, shown = value, help = '') =>
+    html`<tr>
+      <td class="muted">${label}${help ? html` ${tip(help)}` : ''}</td>
+      <td><div class="db-value"><code class="mono">${shown}</code><button type="button" class="btn btn-ghost btn-icon btn-sm" data-copy="${value}" title="Copier" aria-label="Copier ${label}">${icon('copy')}</button></div></td>
+    </tr>`;
+
+  const draw = () => {
+    if (info.failed) {
+      setHTML(el, html`<div class="alert err">${icon('alert')}<div>${info.failed}</div></div>`);
+      return;
+    }
+    const current = findApp(app.id) || app;
+    const busy = current.runtime.busy;
+    const state = info.running ? (info.starting ? ['st-restarting', 'Démarrage…'] : ['st-running', 'En ligne']) : busy ? ['st-busy', 'Installation…'] : ['', 'Arrêtée'];
+    const fivemLine = `set mysql_connection_string "${uri('127.0.0.1', info.password)}"`;
+    setHTML(
+      el,
+      html`<div class="stack">
+        ${!info.version && !busy
+          ? html`<div class="alert warn">${icon('alert')}<div><b>${engine} n’est pas encore installé.</b> ${can(current, 'deploy') ? html`<a href="/apps/${app.id}/deploy">Déploiement</a> → « Installer le serveur ».` : ''}</div></div>`
+          : ''}
+        <div class="card">
+          <div class="card-header">
+            <h2>${icon('key')} Connexion ${tip(mongo ? 'Compte « admin » de la base (rôle root, authentification SCRAM-SHA-256, base d’authentification « admin »). Les applications du panel se connectent à 127.0.0.1.' : 'Compte « admin » de la base : tous les droits sur vos bases (création, tables, comptes), sans accès aux tables système. Les applications du panel se connectent à 127.0.0.1.')}</h2>
+            <span class="spacer"></span>
+            <span class="badge ${state[0]}">${state[1]}</span>
+          </div>
+          <div class="card-body">
+            <table class="table kv-table compact db-table">
+              <tbody>
+                <tr><td class="muted">Serveur</td><td>${info.version ? html`<b>${engine} ${info.version}</b>` : html`<span class="muted">pas encore installé</span>`}</td></tr>
+                ${copyRow('Hôte', '127.0.0.1', '127.0.0.1', 'Depuis cette machine : vos sites, bots et serveurs du panel.')}
+                ${copyRow('Port', String(info.port))}
+                ${info.access === 'lan'
+                  ? info.lanIp
+                    ? copyRow('Réseau local', `${info.lanIp}:${info.port}`, `${info.lanIp}:${info.port}`, 'Adresse à utiliser depuis un autre appareil de votre réseau (logiciel de gestion sur votre PC…).')
+                    : html`<tr><td class="muted">Réseau local</td><td class="muted">adresse de la machine introuvable</td></tr>`
+                  : ''}
+                ${copyRow('Utilisateur', info.user)}
+                <tr>
+                  <td class="muted">Mot de passe</td>
+                  <td><div class="db-value"><code class="mono">${reveal ? info.password : hidden}</code><button type="button" class="btn btn-ghost btn-icon btn-sm" data-reveal title="${reveal ? 'Masquer' : 'Afficher'}" aria-label="${reveal ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}">${icon(reveal ? 'eyeOff' : 'eye')}</button><button type="button" class="btn btn-ghost btn-icon btn-sm" data-copy="${info.password}" title="Copier" aria-label="Copier le mot de passe">${icon('copy')}</button></div></td>
+                </tr>
+                ${mongo ? html`<tr><td class="muted">Base d’authentification</td><td><code class="mono">admin</code></td></tr>` : ''}
+              </tbody>
+            </table>
+            ${can(current, 'settings')
+              ? html`<div class="row" style="margin-top: 14px">
+                  <span class="spacer"></span>
+                  <button type="button" class="btn btn-ghost btn-sm" data-new-password>${icon('refresh')} Nouveau mot de passe</button>
+                </div>`
+              : ''}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>${icon('link')} Chaîne de connexion ${tip(
+            mongo
+              ? html`À mettre dans le fichier .env de votre site ou bot (onglet Variables), par exemple <code>MONGODB_URI=…</code>, puis <code>mongoose.connect(process.env.MONGODB_URI)</code>. Remplacez <code>mabase</code> par le nom de votre base : MongoDB la crée à la première écriture.`
+              : html`Pour un site ou un bot : dans le fichier .env (onglet Variables), par exemple <code>DATABASE_URL=…</code>. Pour FiveM (oxmysql) : la ligne <code>set mysql_connection_string</code> dans le server.cfg. Remplacez <code>${sampleDb()}</code> par le nom de votre base si besoin.`,
+          )}</h2></div>
+          <div class="card-body">
+            <table class="table kv-table compact db-table">
+              <tbody>
+                ${copyRow(mongo ? 'URI' : 'URL', uri('127.0.0.1', info.password), secret(uri('127.0.0.1', info.password)))}
+                ${!mongo ? copyRow('FiveM (server.cfg)', fivemLine, secret(fivemLine)) : ''}
+                ${info.access === 'lan' && info.lanIp ? copyRow('Depuis le réseau local', uri(info.lanIp, info.password), secret(uri(info.lanIp, info.password))) : ''}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>${icon('database')} Bases ${tip(mongo ? 'Bases de données de ce serveur (hors bases système). Une nouvelle base apparaît ici dès que votre application y écrit.' : 'Bases de données de ce serveur (hors bases système), avec la place qu’elles prennent sur le disque.')}</h2></div>
+          <div class="card-body">
+            ${!info.running
+              ? html`<div class="muted">${busy ? 'Installation en cours…' : 'Démarrez la base pour voir son contenu.'}</div>`
+              : info.starting
+                ? html`<div class="row"><span class="spinner sm"></span><span class="muted">Démarrage de ${engine}…</span></div>`
+                : info.error
+                  ? html`<div class="error-text">${info.error}</div>`
+                  : info.databases?.length
+                    ? html`<table class="table compact">
+                        <thead><tr><th>Nom</th><th>Taille</th></tr></thead>
+                        <tbody>${info.databases.map((d) => html`<tr><td class="mono">${d.name}</td><td>${formatBytes(d.size)}</td></tr>`)}</tbody>
+                      </table>`
+                    : html`<div class="muted">Aucune base pour le moment.</div>`}
+            ${!mongo && info.running && !info.starting && can(current, 'settings')
+              ? html`<form class="row db-create" id="db-create">
+                  <input type="text" name="name" class="mono" placeholder="fivem" maxlength="64" pattern="[A-Za-z0-9_]{1,64}" autocomplete="off" spellcheck="false" aria-label="Nom de la nouvelle base" />
+                  <button class="btn" type="submit">${icon('plus')} Créer la base</button>
+                </form>
+                <div class="error-text" id="db-create-error"></div>`
+              : ''}
+          </div>
+        </div>
+      </div>`,
+    );
+  };
+
+  el.addEventListener('click', async (e) => {
+    const copy = e.target.closest('[data-copy]');
+    if (copy) {
+      copyText(copy.dataset.copy);
+      return;
+    }
+    if (e.target.closest('[data-reveal]')) {
+      reveal = !reveal;
+      draw();
+      return;
+    }
+    const renew = e.target.closest('[data-new-password]');
+    if (renew) {
+      const ok = await confirmDialog(
+        'Nouveau mot de passe ?',
+        mongo
+          ? 'L’ancien mot de passe ne fonctionnera plus : mettez-le à jour dans les applications qui utilisent la base.'
+          : 'L’ancien mot de passe ne fonctionnera plus : mettez-le à jour dans les applications qui utilisent la base. MySQL redémarre pour l’appliquer.',
+        { confirmLabel: 'Changer le mot de passe' },
+      );
+      if (!ok) return;
+      withBusy(renew, async () => {
+        info = await api.post(`/apps/${app.id}/database/password`);
+        reveal = true;
+        toast('Nouveau mot de passe enregistré');
+        await refreshApps();
+        if (page.active) draw();
+        if (info.starting || !info.running) timer = setTimeout(load, 3000);
+      });
+    }
+  });
+  el.addEventListener('submit', (e) => {
+    if (e.target.id !== 'db-create') return;
+    e.preventDefault();
+    const form = e.target;
+    const name = form.name.value.trim();
+    const error = $('#db-create-error', el);
+    error.textContent = '';
+    if (!/^[A-Za-z0-9_]{1,64}$/.test(name)) {
+      error.textContent = 'Nom de base invalide : lettres, chiffres et _ (64 caractères au plus)';
+      return;
+    }
+    withBusy($('[type=submit]', form), async () => {
+      try {
+        info = await api.post(`/apps/${app.id}/database/databases`, { name });
+        toast(`Base « ${name} » créée`);
+        if (page.active) draw();
+      } catch (err) {
+        error.textContent = err.message;
+      }
+    });
+  });
+
+  // démarrage / arrêt de la base : la liste suit
+  let wasRunning = app.runtime.status === 'running';
+  page.onCleanup(
+    onAppsChange(() => {
+      const current = findApp(app.id);
+      const running = current?.runtime.status === 'running';
+      if (!current || running === wasRunning) return;
+      wasRunning = running;
+      load();
+    }),
+  );
+
+  setHTML(el, html`<div class="card"><div class="card-body row"><span class="spinner sm"></span><span class="muted">Chargement…</span></div></div>`);
+  await load();
+}
+
 // ---- Console ----------------------------------------------------------------
 function consoleTab(el, page, app) {
   setHTML(
@@ -254,10 +461,12 @@ function consoleTab(el, page, app) {
         <button class="btn btn-ghost btn-sm" id="clear-logs">${icon('trash')} <span class="hide-sm">Effacer</span></button>
       </div>
       <div class="console-output" id="out"></div>
-      <form class="console-input" id="stdin">
-        <input type="text" placeholder="Envoyer une ligne sur l'entrée standard du processus…" autocomplete="off" spellcheck="false" />
-        <button class="btn btn-sm" type="submit" title="Envoyer">${icon('send')}</button>
-      </form>
+      ${isDatabase(app.type)
+        ? ''
+        : html`<form class="console-input" id="stdin">
+            <input type="text" placeholder="Envoyer une ligne sur l'entrée standard du processus…" autocomplete="off" spellcheck="false" />
+            <button class="btn btn-sm" type="submit" title="Envoyer">${icon('send')}</button>
+          </form>`}
     </div>`,
   );
 
@@ -333,7 +542,7 @@ function consoleTab(el, page, app) {
 
   $('#clear-logs', el).addEventListener('click', (e) => withBusy(e.currentTarget, () => api.del(`/apps/${app.id}/logs`)));
 
-  $('#stdin', el).addEventListener('submit', async (e) => {
+  $('#stdin', el)?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const input = e.target.querySelector('input');
     if (!input.value) return;
@@ -584,12 +793,30 @@ function hookHistory(app) {
 
 function deployTab(el, page, app) {
   const hookUrl = (token) => `${location.origin}/hooks/deploy/${app.id}/${token}`;
-  const mc = isGame(app.type);
-  const installed = app.type === 'fivem' ? app.fivemInstalled : app.mcInstalled;
+  const db = isDatabase(app.type);
+  const mc = isGame(app.type) || db;
+  const installed = db ? app.dbInstalled : app.type === 'fivem' ? app.fivemInstalled : app.mcInstalled;
   setHTML(
     el,
     html`<div class="stack">
-      ${mc
+      ${db
+        ? html`<div class="card">
+            <div class="card-header"><h2>${icon('upload')} Mettre à jour le serveur ${tip(`Télécharge la dernière version corrective de ${DB_ENGINES[app.type]} ${app.db?.series === 'latest' ? '' : app.db?.series} (choisie à la création), puis redémarre la base si elle tournait. Vos bases et le compte « admin » sont gardés.`)}</h2></div>
+            <div class="card-body">
+              <table class="table kv-table compact">
+                <tbody>
+                  <tr><td class="muted">Serveur installé</td><td>${installed ? html`<b>${DB_ENGINES[app.type]} ${installed.version}</b>` : html`<span class="muted">pas encore installé</span>`}</td></tr>
+                  <tr><td class="muted">Version suivie</td><td>${app.db?.series === 'latest' ? 'la dernière' : `${DB_ENGINES[app.type]} ${app.db?.series}`}</td></tr>
+                  ${installed?.at ? html`<tr><td class="muted">Installé le</td><td>${formatDate(installed.at)}</td></tr>` : ''}
+                </tbody>
+              </table>
+              <div class="row" style="margin-top: 14px">
+                <button class="btn btn-primary" data-task="deploy">${icon('upload')} ${installed ? 'Mettre à jour le serveur' : 'Installer le serveur'}</button>
+              </div>
+            </div>
+          </div>`
+        : ''}
+      ${mc && !db
         ? html`<div class="card">
             <div class="card-header"><h2>${icon('upload')} Mettre à jour le serveur ${tip(app.type === 'fivem' ? 'Télécharge FXServer (version choisie dans l’onglet Paramètres), puis redémarre le serveur s’il tournait. Vos ressources, server.cfg et données txAdmin sont gardés.' : 'Télécharge la dernière build de la version choisie (onglet Paramètres) et la version de Java qu’elle demande, puis redémarre le serveur s’il tournait. Vos mondes, plugins et mods sont gardés.')}</h2></div>
             <div class="card-body">
@@ -642,7 +869,7 @@ function deployTab(el, page, app) {
         </form>
       </div>
 
-      <div class="card">
+      <div class="card ${db ? 'hidden' : ''}">
         <div class="card-header"><h2>${icon('archive')} Importer une archive ${tip('Le contenu (.zip, .tar.gz ou .tgz) est copié dans le dossier de l’application. Un ZIP téléchargé depuis GitHub fonctionne tel quel.')}</h2></div>
         <form class="card-body" id="archive-form">
           <div class="field">
@@ -752,6 +979,7 @@ function settingsTab(el, page, app) {
   if (app.type === 'minecraft') return minecraftSettings(el, page, app).then(done);
   if (app.type === 'fivem') return done(fivemSettings(el, page, app));
   if (app.type === 'nas') return done(nasSettings(el, page, app));
+  if (isDatabase(app.type)) return done(dbSettings(el, page, app));
   done(otherSettings(el, page, app));
 }
 
@@ -1084,6 +1312,64 @@ function nasSettings(el, page, app) {
   wireDelete(el, app);
 }
 
+// Paramètres d'une base de données : port, accès, mémoire cache (appliqués par un redémarrage), démarrage
+function dbSettings(el, page, app) {
+  const engine = DB_ENGINES[app.type];
+  setHTML(
+    el,
+    html`<div class="stack">
+      <form class="card" id="settings-form">
+        <div class="card-header"><h2>${icon('sliders')} Configuration ${tip(html`Un changement de port, d’accès ou de mémoire redémarre la base si elle tournait.<br />Dossier sur la machine : <code>${app.dir}</code>`)}</h2></div>
+        <div class="card-body form-grid">
+          <div class="field full"><label>Nom</label><input type="text" name="name" value="${app.name}" maxlength="60" /></div>
+          <div class="field">
+            <label>Version ${tip('Fixée à la création. « Mettre à jour le serveur » (onglet Déploiement) installe les correctifs de cette version.')}</label>
+            <div class="nas-space"><b>${app.dbInstalled ? `${engine} ${app.dbInstalled.version}` : app.db?.series === 'latest' ? `${engine} (dernière)` : `${engine} ${app.db?.series}`}</b> ${icon('lock')}</div>
+          </div>
+          <div class="field">
+            <label for="db-port">Port ${tip(`Port où les applications se connectent (${app.type === 'mongodb' ? 27017 : 3306} : port habituel de ${engine}). Pensez à le changer aussi dans leurs chaînes de connexion.`)}</label>
+            <input id="db-port" type="number" name="port" value="${app.port || ''}" min="1024" max="65535" />
+          </div>
+          <div class="field">
+            <label for="db-access">Accès ${tip('Cette machine : seules les applications du panel se connectent. Réseau local : aussi les autres appareils de votre réseau. La base n’est jamais ouverte sur Internet.')}</label>
+            <select id="db-access" name="access">
+              <option value="local" ${app.db?.access === 'local' ? 'selected' : ''}>Cette machine</option>
+              <option value="lan" ${app.db?.access === 'lan' ? 'selected' : ''}>Réseau local</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="db-cache">Mémoire cache ${tip(app.type === 'mysql' ? 'Mémoire gardée pour les données les plus lues (innodb_buffer_pool_size).' : 'Mémoire gardée pour les données les plus lues (cache WiredTiger).')}</label>
+            <div class="input-unit"><input id="db-cache" type="number" name="cacheMb" value="${app.db?.cacheMb || 256}" min="128" step="64" /><span>Mo</span></div>
+          </div>
+          <div class="full">
+            <label class="check">${toggle('autoRestart', app.autoRestart)}<span>Redémarrage automatique en cas de plantage ${tip('Relance la base si elle s’arrête de façon inattendue.')}</span></label>
+            <label class="check">${toggle('startOnBoot', app.startOnBoot !== false)}<span>Démarrer avec la machine ${tip('Lance la base à chaque démarrage de la machine : vos sites et bots la retrouvent tout de suite.')}</span></label>
+          </div>
+        </div>
+        <div class="card-foot"><button class="btn btn-primary" type="submit">${icon('save')} Enregistrer</button></div>
+      </form>
+      ${dangerZone(app)}
+    </div>`,
+  );
+  $('#settings-form', el).addEventListener('submit', (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const body = {
+      name: form.name.value,
+      port: form.port.value || null,
+      db: { access: form.access.value, cacheMb: Number(form.cacheMb.value) },
+      autoRestart: form.autoRestart.checked,
+      startOnBoot: form.startOnBoot.checked,
+    };
+    withBusy($('[type=submit]', form), async () => {
+      await api.patch(`/apps/${app.id}`, body);
+      toast('Paramètres enregistrés');
+      await refreshApps();
+    });
+  });
+  wireDelete(el, app);
+}
+
 // ---- Ports d'un serveur de jeu ---------------------------------------------------------------
 // Le port du jeu et 15 ports attitrés (plugins, voix, RCON, txAdmin…) : description, protocole, sous-domaine web
 // (publié en HTTPS par le tunnel Cloudflare, sans port visible) et interrupteur d'ouverture dans la box. Un port fermé de
@@ -1378,7 +1664,7 @@ function wireDelete(el, app) {
       title: `Supprimer « ${app.name} » ?`,
       danger: true,
       confirmLabel: 'Supprimer définitivement',
-      body: html`<p>${app.type === 'nas' ? 'Toutes les données du NAS seront supprimées définitivement.' : 'Tous les fichiers de l’application seront effacés.'} Cette action est irréversible.</p>
+      body: html`<p>${app.type === 'nas' ? 'Toutes les données du NAS seront supprimées définitivement.' : isDatabase(app.type) ? 'Toutes les bases et leurs données seront supprimées définitivement.' : 'Tous les fichiers de l’application seront effacés.'} Cette action est irréversible.</p>
         <div class="field"><label>Tapez <b>${app.name}</b> pour confirmer</label><input type="text" name="confirm" autocomplete="off" /></div>`,
       onConfirm: async (values) => {
         if (values.confirm !== app.name) throw new Error('Le nom ne correspond pas');
@@ -1401,7 +1687,9 @@ async function usersTab(el, page, app) {
   if (!page.active) return;
   let openPerms = null; // membre dont les droits sont dépliés
   const draw = () => {
-    const { owner, members, candidates, canManage, permLabels } = info;
+    const { owner, members, candidates, canManage } = info;
+    // base de données : le droit « variables » donne l'onglet Connexion (identifiants)
+    const permLabels = isDatabase(app.type) ? { ...info.permLabels, env: 'Voir les identifiants (Connexion)' } : info.permLabels;
     // NAS : seuls les droits qui ont un sens (fichiers, paramètres, statistiques)
     const permKeys = Object.keys(permLabels || {}).filter((k) => app.type !== 'nas' || ['files', 'settings', 'stats'].includes(k));
     setHTML(

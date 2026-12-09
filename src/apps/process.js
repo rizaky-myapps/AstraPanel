@@ -25,12 +25,16 @@ export function killGroup(pid, signal) {
   }
 }
 
-// Branche stdout/stderr d'un processus sur le journal de l'app.
-export function pipeOutput(child, log) {
+// Branche stdout/stderr d'un processus sur le journal de l'app. transform : ligne réécrite (journaux JSON de MongoDB),
+// ou null pour la taire.
+export function pipeOutput(child, log, transform = null) {
   for (const [stream, name] of [[child.stdout, 'out'], [child.stderr, 'err']]) {
     if (!stream) continue;
     stream.setEncoding('utf8');
-    const splitter = lineSplitter((line) => log.push(name, line));
+    const splitter = lineSplitter((line) => {
+      const text = transform ? transform(line) : line;
+      if (text !== null) log.push(name, text);
+    });
     stream.on('data', (chunk) => splitter.write(chunk));
     stream.on('end', () => splitter.end());
   }
@@ -40,7 +44,7 @@ export function pipeOutput(child, log) {
  * Lance une commande ponctuelle (git, npm install, build…) dans son propre groupe de processus,
  * avec la sortie dans le journal. Rejette si le code de sortie n'est pas 0.
  */
-export function runCommand(command, args, { cwd, env, log, label, timeout = 20 * 60 * 1000, onSpawn }) {
+export function runCommand(command, args, { cwd, env, log, label, timeout = 20 * 60 * 1000, onSpawn, transform = null }) {
   return new Promise((resolve, reject) => {
     let child;
     try {
@@ -50,7 +54,7 @@ export function runCommand(command, args, { cwd, env, log, label, timeout = 20 *
       return;
     }
     onSpawn?.(child);
-    pipeOutput(child, log);
+    pipeOutput(child, log, transform);
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
