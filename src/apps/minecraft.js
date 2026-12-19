@@ -99,7 +99,7 @@ export async function listVersions(flavor) {
       versions = (data.versions || []).filter((v) => v.type === 'release' && /^[0-9][0-9a-z.+-]{0,30}$/i.test(v.id)).map((v) => ({ id: v.id, java: null }));
     }
   } catch (err) {
-    throw new HttpError(502, `Liste des versions de Minecraft indisponible : ${err.message}`);
+    throw new HttpError(503, `Liste des versions de Minecraft indisponible : ${err.message}`);
   }
   // plus récente d'abord
   versions.sort((a, b) => compareMc(b.id, a.id));

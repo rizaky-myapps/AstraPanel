@@ -22,16 +22,17 @@ import {
   daemonBin,
   ensureMongoUsers,
   ensureServer,
+  formatMariadbLog,
   formatMongoLog,
   formatMysqlLog,
   hasIpv6Loopback,
   initMysql,
   isDatabase,
+  isSqlDb,
   mongoDatabases,
   mongoLaunch,
   mysqlCreateDatabase,
   mysqlDatabases,
-  mysqlInitSql,
   mysqlLaunch,
   mysqlReady,
   mysqlSocket,
@@ -40,6 +41,7 @@ import {
   pruneRuntimes,
   resolveRelease,
   runtimeName,
+  sqlInitText,
   writeInitSql,
   writeMyCnf,
 } from './database.js';
@@ -65,7 +67,7 @@ function isMountpoint(dir) {
 import { CLK_TCK, sampleProcessGroups } from './stats.js';
 import { addrInUsePort, listProcesses, portOwner } from '../ports.js';
 
-export const TYPES = ['bot', 'node', 'static', 'minecraft', 'fivem', 'nas', 'mongodb', 'mysql'];
+export const TYPES = ['bot', 'node', 'static', 'minecraft', 'fivem', 'nas', 'mongodb', 'mysql', 'mariadb'];
 // serveurs de jeux : port ouvert dans la box (pas de tunnel), domaine « DNS uniquement », 15 ports attitrés
 export const GAME_TYPES = ['minecraft', 'fivem'];
 export const isGame = (type) => GAME_TYPES.includes(type);
@@ -648,7 +650,7 @@ export class AppManager {
     return this.allocatePort(exceptId);
   }
 
-  // Base de données : son port habituel (MongoDB 27017, MySQL 3306) s'il est libre, sinon le suivant. Jamais ouvert dans
+  // Base de données : son port habituel (MongoDB 27017, MySQL et MariaDB 3306) s'il est libre, sinon le suivant. Jamais ouvert dans
   // la box : la base n'est joignable que depuis la machine (ou le réseau local).
   async allocateDbPort(exceptId, usual) {
     const used = this.usedPorts(exceptId);
@@ -1201,7 +1203,7 @@ export class AppManager {
     if (isDatabase(app.type)) {
       const label = DB_LABELS[app.type];
       const installed = app.dbInstalled;
-      if (!installed || !existsSync(daemonBin(this.runtimeDir, installed)) || (app.type === 'mysql' && !mysqlReady(path.join(this.dir(app), DB_DATA_DIR)))) {
+      if (!installed || !existsSync(daemonBin(this.runtimeDir, installed)) || (isSqlDb(app.type) && !mysqlReady(path.join(this.dir(app), DB_DATA_DIR)))) {
         return refuse(`${label} n’est pas encore installé`, 'Cliquez sur « Déployer maintenant » dans l’onglet Déploiement : le panel télécharge le serveur.');
       }
       try {
@@ -1319,7 +1321,7 @@ export class AppManager {
       prevTicks: null,
     });
     child.stdin.on('error', () => {});
-    pipeOutput(child, log, app.type === 'mongodb' ? formatMongoLog : app.type === 'mysql' ? formatMysqlLog : null);
+    pipeOutput(child, log, { mongodb: formatMongoLog, mysql: formatMysqlLog, mariadb: formatMariadbLog }[app.type] || null);
     // MongoDB : comptes préparés dès qu'il accepte les connexions ; version précédente du programme supprimée
     if (app.type === 'mongodb') this.mongoAccounts(app, child);
     if (isDatabase(app.type)) this.pruneDbRuntimes().catch(() => {});
@@ -1806,13 +1808,13 @@ export class AppManager {
     log.system(`✔ FXServer ${installed.build} prêt — port ${app.port}${f.mode === 'txadmin' ? ` ; txAdmin : port ${app.extraPorts?.[0]?.port || TXADMIN_PORT}, code d’accès affiché dans la console au premier démarrage` : ''}`);
   }
 
-  // ---- Bases de données (MongoDB, MySQL) -------------------------------------------------------------------
+  // ---- Bases de données (MongoDB, MySQL, MariaDB) ----------------------------------------------------------
   dbPrivDir(app) {
     return path.join(this.config.dataDir, 'databases', app.id);
   }
 
   // Programme de la série choisie (dernière version de cette série : mises à jour sans changement de format), puis,
-  // pour MySQL, le dossier de données créé une fois
+  // pour MySQL et MariaDB, le dossier de données créé une fois
   async dbInstall(app, log) {
     const rt = this.rt(app.id);
     const abort = new AbortController();
@@ -1826,10 +1828,10 @@ export class AppManager {
       rt.taskChild = child;
     };
     const installed = await ensureServer(this.runtimeDir, app.type, release, { log, signal: abort.signal, onSpawn });
-    if (app.type === 'mysql') {
+    if (isSqlDb(app.type)) {
       // une base en marche garde ses fichiers : pas de nouvelle initialisation
       await initMysql(this.runtimeDir, installed, path.join(dir, DB_DATA_DIR), { log, onSpawn });
-      await writeMyCnf(dir);
+      await writeMyCnf(dir, app.type);
     }
     const current = this.find(app.id);
     if (!current) return;
@@ -1847,13 +1849,13 @@ export class AppManager {
     await pruneRuntimes(this.runtimeDir, used);
   }
 
-  // Avant chaque démarrage : dossier privé, my.cnf, fichier d'initialisation (MySQL), IPv6 local disponible
+  // Avant chaque démarrage : dossier privé, my.cnf, fichier d'initialisation (MySQL, MariaDB), IPv6 local disponible
   async prepareDb(app) {
     const priv = await privateDir(this.config.dataDir, app.id);
     this.rt(app.id).ipv6 = await hasIpv6Loopback();
-    if (app.type === 'mysql') {
-      await writeMyCnf(this.dir(app));
-      await writeInitSql(priv, mysqlInitSql({ rootPassword: app.dbSecret, adminPassword: app.db.password }));
+    if (isSqlDb(app.type)) {
+      await writeMyCnf(this.dir(app), app.type);
+      await writeInitSql(priv, sqlInitText(app.type, { rootPassword: app.dbSecret, adminPassword: app.db.password }));
     }
     return priv;
   }
@@ -1921,10 +1923,10 @@ export class AppManager {
     return mysqlDatabases({ runtimeDir: this.runtimeDir, installed: app.dbInstalled, privDir, socket: mysqlSocket(privDir, app.id), rootPassword: app.dbSecret });
   }
 
-  // Nouvelle base MySQL (MongoDB : une base se crée d'elle-même à la première écriture)
+  // Nouvelle base MySQL / MariaDB (MongoDB : une base se crée d'elle-même à la première écriture)
   async createDatabase(id, name) {
     const app = this.get(id);
-    if (app.type !== 'mysql') throw new HttpError(400, 'Seule une base MySQL a besoin de créer ses bases : MongoDB les crée à la première écriture');
+    if (!isSqlDb(app.type)) throw new HttpError(400, 'Seules MySQL et MariaDB ont besoin de créer leurs bases : MongoDB les crée à la première écriture');
     if (!this.rt(id).child) throw new HttpError(409, 'Démarrez la base d’abord');
     const privDir = this.dbPrivDir(app);
     try {
@@ -1937,7 +1939,8 @@ export class AppManager {
     return this.databaseInfo(id);
   }
 
-  // Nouveau mot de passe pour « admin » : appliqué tout de suite (redémarrage pour MySQL, compte modifié pour MongoDB)
+  // Nouveau mot de passe pour « admin » : appliqué tout de suite (redémarrage pour MySQL / MariaDB, compte modifié pour
+  // MongoDB)
   async newDatabasePassword(id) {
     const app = this.get(id);
     if (!isDatabase(app.type)) throw new HttpError(400, 'Cette application n’est pas une base de données');

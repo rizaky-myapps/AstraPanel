@@ -127,6 +127,7 @@ const ICONS = {
   // bloc façon Minecraft (cube vu en perspective, face du dessus marquée)
   database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
   leaf: '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>',
+  waves: '<path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/>',
   cube: '<path d="M12 2.5 3 7.25v9.5L12 21.5l9-4.75v-9.5z"/><path d="M3 7.25 12 12l9-4.75"/><path d="M12 12v9.5"/><path d="m7.5 9.6 0 2.2M16.5 9.6v2.2"/>',
   arrowUpCircle: '<circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/>',
   user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
@@ -319,19 +320,22 @@ export const TYPE_INFO = {
   nas: { label: 'NAS', icon: 'disk' },
   mongodb: { label: 'Base MongoDB', icon: 'leaf' },
   mysql: { label: 'Base MySQL', icon: 'database' },
+  mariadb: { label: 'Base MariaDB', icon: 'waves' },
 };
 // serveurs de jeux (port ouvert dans la box, domaine « DNS uniquement », 15 ports attitrés)
 export const isGame = (type) => type === 'minecraft' || type === 'fivem';
 // bases de données (programme téléchargé par le panel, accès réservé à la machine ou au réseau local)
-export const isDatabase = (type) => type === 'mongodb' || type === 'mysql';
-export const DB_ENGINES = { mongodb: 'MongoDB', mysql: 'MySQL' };
+export const isDatabase = (type) => type === 'mongodb' || type === 'mysql' || type === 'mariadb';
+// MySQL et MariaDB : bases SQL (port 3306, mêmes chaînes de connexion, création des bases depuis le panel)
+export const isSqlDb = (type) => type === 'mysql' || type === 'mariadb';
+export const DB_ENGINES = { mongodb: 'MongoDB', mysql: 'MySQL', mariadb: 'MariaDB' };
 
 // Catégories de la liste des applications, dans l'ordre d'affichage
 export const APP_GROUPS = [
   { id: 'bots', label: 'Bots', icon: 'bot', types: ['bot'] },
   { id: 'sites', label: 'Sites', icon: 'globe', types: ['node', 'static'] },
   { id: 'servers', label: 'Serveurs', icon: 'cube', types: ['minecraft', 'fivem'] },
-  { id: 'databases', label: 'Bases de données', icon: 'database', types: ['mongodb', 'mysql'] },
+  { id: 'databases', label: 'Bases de données', icon: 'database', types: ['mongodb', 'mysql', 'mariadb'] },
   { id: 'nas', label: 'NAS', icon: 'disk', types: ['nas'] },
 ];
 const OTHER_GROUP = { id: 'other', label: 'Autres', icon: 'box', types: [] };

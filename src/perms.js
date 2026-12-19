@@ -41,7 +41,7 @@ export function fieldsPerms(input = {}) {
 }
 
 // ---- Droits d'un compte (créer des applications, limites…) ---------------------------------------------
-export const CREATE_TYPES = ['bot', 'node', 'static', 'minecraft', 'fivem', 'mongodb', 'mysql'];
+export const CREATE_TYPES = ['bot', 'node', 'static', 'minecraft', 'fivem', 'mongodb', 'mysql', 'mariadb'];
 // par défaut, comme avant les permissions : tout créer, sans limite, accès SFTP / lecteur réseau, statistiques
 export const ACCOUNT_DEFAULTS = { createTypes: CREATE_TYPES, maxApps: 0, maxServers: 0, maxServerRam: 0, maxServerCores: 0, remoteFiles: true, systemStats: true, deleteOwn: false, requireDomain: false };
 export const ACCOUNT_LABELS = {

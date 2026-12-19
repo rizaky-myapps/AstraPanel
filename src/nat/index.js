@@ -339,7 +339,7 @@ export class PortManager {
     }
     if (method === 'upnp') {
       const gw = await UpnpGateway.find();
-      if (!gw) throw new HttpError(502, 'Aucune box UPnP ne répond : activez l’UPnP dans l’interface de votre box, ou choisissez la méthode « Manuel »');
+      if (!gw) throw new HttpError(503, 'Aucune box UPnP ne répond : activez l’UPnP dans l’interface de votre box, ou choisissez la méthode « Manuel »');
       return {
         lanIp: await localIpv4(gw.host),
         publicIp: await gw.externalIp().catch(() => null),

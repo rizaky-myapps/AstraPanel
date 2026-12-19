@@ -9,10 +9,24 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, 
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startTestPanel, waitFor } from './helpers.js';
 import { MongoWire, decodeBson, encodeBson, isAuthError, scramProof } from '../src/apps/mongo-wire.js';
-import { cleanDatabase, formatMongoLog, formatMysqlLog, listSeries, mongoCpuOk, mongoTargets, mysqlInitSql, resolveRelease } from '../src/apps/database.js';
+import {
+  cleanDatabase,
+  formatMariadbLog,
+  formatMongoLog,
+  formatMysqlLog,
+  listSeries,
+  mariadbArchive,
+  mariadbInitSql,
+  mongoCpuOk,
+  mongoTargets,
+  mysqlArchiveNames,
+  mysqlInitSql,
+  mysqlPackageVersion,
+  resolveRelease,
+} from '../src/apps/database.js';
 
-// Bases de données sans réseau : pages de versions simulées (MongoDB current.json, page de téléchargement de MySQL) et
-// archives contenant de faux serveurs (test/fixtures/fake-mongod.js, fake-mysqld.js, fake-mysql.js).
+// Bases de données sans réseau : sources de versions simulées (MongoDB current.json, dépôt apt et CDN de MySQL, API de
+// MariaDB) et archives contenant de faux serveurs (test/fixtures/fake-mongod.js, fake-mysqld.js, fake-mysql.js).
 const ARCH = { x64: 'x86_64', arm64: 'aarch64' }[process.arch];
 const OTHER = ARCH === 'x86_64' ? 'aarch64' : 'x86_64';
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -24,18 +38,25 @@ writeFileSync(path.join(work, 'cpuinfo'), 'processor\t: 0\nflags\t\t: fpu sse2 a
 process.env.ASTRA_OS_RELEASE = path.join(work, 'os-release');
 process.env.ASTRA_CPUINFO = path.join(work, 'cpuinfo');
 
-// archive contenant de faux programmes : bin/<nom> lance le module de test correspondant
+// archive contenant de faux programmes : bin/<nom> (ou le chemin donné) lance le module de test correspondant ; extra :
+// dossiers et fichiers (.so) que l'extraction doit laisser de côté
 function fakeArchive(top, bins, file, flags, extra = []) {
   const root = path.join(work, 'src', top);
   mkdirSync(path.join(root, 'bin'), { recursive: true });
   for (const [name, fixture] of Object.entries(bins)) {
-    const bin = path.join(root, 'bin', name);
+    const bin = path.join(root, name.includes('/') ? name : path.join('bin', name));
+    mkdirSync(path.dirname(bin), { recursive: true });
     writeFileSync(bin, `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(path.join(fixtures, fixture)).href)});\n`);
     chmodSync(bin, 0o755);
   }
-  for (const dir of extra) {
-    mkdirSync(path.join(root, dir), { recursive: true });
-    writeFileSync(path.join(root, dir, 'LISEZMOI'), 'exclu à l’extraction');
+  for (const entry of extra) {
+    if (entry.endsWith('.so')) {
+      mkdirSync(path.dirname(path.join(root, entry)), { recursive: true });
+      writeFileSync(path.join(root, entry), 'exclu à l’extraction');
+      continue;
+    }
+    mkdirSync(path.join(root, entry), { recursive: true });
+    writeFileSync(path.join(root, entry, 'LISEZMOI'), 'exclu à l’extraction');
   }
   const out = path.join(work, file);
   execFileSync('tar', [flags, out, '-C', path.join(work, 'src'), top]);
@@ -47,6 +68,17 @@ const mongoTop = `mongodb-linux-${ARCH}-ubuntu2404-8.0.40`;
 const mongoTgz = fakeArchive(mongoTop, { mongod: 'fake-mongod.js' }, `${mongoTop}.tgz`, '-czf');
 const mysqlTop = `mysql-8.4.7-linux-glibc2.28-${ARCH}-minimal`;
 const mysqlTar = fakeArchive(mysqlTop, { mysqld: 'fake-mysqld.js', mysql: 'fake-mysql.js' }, `${mysqlTop}.tar.xz`, '-cJf', ['docs', 'mysql-test']);
+const mariaTop = `mariadb-12.3.4-linux-systemd-${ARCH}`;
+const mariaTgz = fakeArchive(mariaTop, { mariadbd: 'fake-mysqld.js', mariadb: 'fake-mysql.js', 'scripts/mariadb-install-db': 'fake-mysqld.js' }, `${mariaTop}.tar.gz`, '-czf', [
+  'mariadb-test',
+  'sql-bench',
+  'man',
+  'lib/plugin/ha_rocksdb.so',
+]);
+// réponses de l'API de MariaDB
+const mariaFile = (name, cpu, sha256 = 'x') => ({ file_name: name, os: 'Linux', cpu, file_download_url: `${base}/files/${name}`, checksum: { md5sum: 'm', sha256sum: sha256 } });
+const mariaLatest = (version, files) => JSON.stringify({ releases: { [version]: { release_id: version, files } } });
+const packages = (version) => `Package: mysql-community-client\nVersion: ${version}-1debian13\n\nPackage: mysql-community-server-core\nArchitecture: amd64\nVersion: ${version}-1debian13\n`;
 
 let base = '';
 const server = http.createServer((req, res) => {
@@ -70,16 +102,29 @@ const server = http.createServer((req, res) => {
       'application/json',
     );
   }
-  if (req.url === '/mysql/') {
-    return send(`<select id="version"><option value="9.7">9.7.0 LTS</option><option value="9.5">9.5.0 Innovation</option><option value="8.4" selected="selected">8.4.7 LTS</option></select>`);
-  }
-  if (req.url === '/mysql/?version=8.4&os=2') {
-    const row = (file, md5) => `<tr><td class="col1"><div class="sub-text">(${file})</div></td><td class="col5"><div class="sub-text">MD5: <code class="md5">${md5}</code></div></td></tr>`;
+  // MySQL : dépôt apt (séries LTS, version du serveur) ; CDN : archives et leur fichier .md5
+  if (req.url === '/mysql-repo/Release') return send('Origin: MySQL\nComponents: mysql-apt-config mysql-8.4-lts mysql-9.7-lts mysql-innovation mysql-cluster-8.4-lts mysql-tools\n', 'text/plain');
+  if (req.url === '/mysql-repo/mysql-8.4-lts/binary-amd64/Packages') return send(packages('8.4.7'), 'text/plain');
+  if (req.url === '/mysql-repo/mysql-9.7-lts/binary-amd64/Packages') return send(packages('9.7.0'), 'text/plain');
+  if (req.url === `/cdn/MySQL-8.4/${mysqlTar.file}.md5`) return send(`${mysqlTar.md5}  ${mysqlTar.file}\n`, 'text/plain');
+  // 9.7 : pas de version « minimal » pour ce processeur ; un .md5 d'un autre fichier est ignoré
+  if (req.url === `/cdn/MySQL-9.7/mysql-9.7.0-linux-glibc2.28-${ARCH}-minimal.tar.xz.md5`) return send(`${'c'.repeat(32)}  autre.tar.xz\n`, 'text/plain');
+  if (req.url === `/cdn/MySQL-9.7/mysql-9.7.0-linux-glibc2.28-${ARCH}.tar.xz.md5`) return send(`${'d'.repeat(32)}  mysql-9.7.0-linux-glibc2.28-${ARCH}.tar.xz\n`, 'text/plain');
+  // MariaDB : séries (LTS stables seulement), puis l'archive de la dernière version de chacune
+  if (req.url === '/mariadb/') {
+    const major = (id, status, support) => ({ release_id: id, release_name: id, release_status: status, release_support_type: support });
     return send(
-      `<table>${row(`mysql-8.4.7-linux-glibc2.28-${ARCH}.tar.xz`, 'a'.repeat(32))}${row(`mysql-8.4.7-linux-glibc2.28-${OTHER}-minimal.tar.xz`, 'b'.repeat(32))}${row(mysqlTar.file, mysqlTar.md5)}</table>`,
+      JSON.stringify({ major_releases: [major('13.2', 'RC', 'Rolling'), major('13.1', 'Stable', 'Rolling'), major('12.3', 'Stable', 'Long Term Support'), major('11.8', 'Stable', 'Long Term Support'), major('11.4', 'Stable', 'Long Term Support')] }),
+      'application/json',
     );
   }
-  const file = [mongoTgz, mysqlTar].find((f) => req.url === `/files/${f.file}` || req.url === `/get/MySQL-8.4/${f.file}`);
+  if (req.url === '/mariadb/12.3/latest/') {
+    return send(mariaLatest('12.3.4', [mariaFile('mariadb-plugin-levenshtein-12.3.4-0.2.2-linux-systemd-x86_64.tar.gz', ARCH), mariaFile(mariaTgz.file, ARCH, mariaTgz.sha256), mariaFile(`mariadb-12.3.4-linux-systemd-${OTHER}.tar.gz`, OTHER)]), 'application/json');
+  }
+  if (req.url === '/mariadb/11.8/latest/') return send(mariaLatest('11.8.6', [mariaFile(`mariadb-11.8.6-linux-${ARCH}.tar.gz`, ARCH), mariaFile(`mariadb-11.8.6-linux-systemd-${ARCH}.tar.gz`, ARCH)]), 'application/json');
+  // 11.4 : pas d'archive pour ce processeur
+  if (req.url === '/mariadb/11.4/latest/') return send(mariaLatest('11.4.9', [mariaFile(`mariadb-11.4.9-linux-systemd-${OTHER}.tar.gz`, OTHER)]), 'application/json');
+  const file = [mongoTgz, mysqlTar, mariaTgz].find((f) => req.url === `/files/${f.file}` || req.url === `/cdn/MySQL-8.4/${f.file}`);
   if (file) {
     res.writeHead(200, { 'Content-Length': file.data.length });
     return res.end(file.data);
@@ -91,8 +136,9 @@ const server = http.createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 base = `http://127.0.0.1:${server.address().port}`;
 process.env.ASTRA_MONGODB_VERSIONS = `${base}/current.json`;
-process.env.ASTRA_MYSQL_DOWNLOADS = `${base}/mysql/`;
-process.env.ASTRA_MYSQL_GET = `${base}/get`;
+process.env.ASTRA_MYSQL_REPO = `${base}/mysql-repo`;
+process.env.ASTRA_MYSQL_CDN = `${base}/cdn`;
+process.env.ASTRA_MARIADB_API = `${base}/mariadb`;
 test.after(() => server.close());
 
 test('BSON : aller-retour des types utilisés', () => {
@@ -177,7 +223,7 @@ test('Base de données : réglages vérifiés', () => {
   assert.throws(() => cleanDatabase({ cacheMb: Math.floor(os.totalmem() / 1048576) + 1 }, db), /cache/);
 });
 
-test('Versions de MongoDB et de MySQL (pages officielles simulées)', async () => {
+test('Versions de MongoDB, MySQL et MariaDB (sources officielles simulées)', async () => {
   assert.deepEqual(await listSeries('mongodb'), [
     { series: '8.2', version: '8.2.1' },
     { series: '8.0', version: '8.0.40' },
@@ -193,9 +239,80 @@ test('Versions de MongoDB et de MySQL (pages officielles simulées)', async () =
   assert.equal(mongo.sha256, mongoTgz.sha256);
   assert.equal((await resolveRelease('mongodb', 'latest')).version, '8.2.1');
   await assert.rejects(resolveRelease('mongodb', '6.0'), /n’existe pas/);
-  // MySQL : l'archive « minimal » de ce processeur, avec son empreinte MD5
+  // MySQL : l'archive « minimal » de ce processeur, avec son empreinte MD5 (fichier .md5 du CDN)
   const mysql = await resolveRelease('mysql', '8.4');
-  assert.deepEqual([mysql.version, mysql.file, mysql.md5, mysql.url], ['8.4.7', mysqlTar.file, mysqlTar.md5, `${base}/get/MySQL-8.4/${mysqlTar.file}`]);
+  assert.deepEqual([mysql.version, mysql.file, mysql.md5, mysql.url], ['8.4.7', mysqlTar.file, mysqlTar.md5, `${base}/cdn/MySQL-8.4/${mysqlTar.file}`]);
+  // pas de version minimale : l'archive complète ; série retirée du dépôt : refusée
+  const full = await resolveRelease('mysql', 'latest');
+  assert.deepEqual([full.series, full.file, full.md5], ['9.7', `mysql-9.7.0-linux-glibc2.28-${ARCH}.tar.xz`, 'd'.repeat(32)]);
+  await assert.rejects(resolveRelease('mysql', '8.0'), /n’est plus proposé.*8\.4/);
+
+  // MariaDB : séries LTS stables qui ont une archive pour ce processeur
+  assert.deepEqual(await listSeries('mariadb'), [
+    { series: '12.3', version: '12.3.4' },
+    { series: '11.8', version: '11.8.6' },
+  ]);
+  const maria = await resolveRelease('mariadb', 'latest');
+  assert.deepEqual([maria.version, maria.file, maria.sha256, maria.url, maria.label], ['12.3.4', mariaTgz.file, mariaTgz.sha256, `${base}/files/${mariaTgz.file}`, 'MariaDB 12.3.4']);
+  // archive sans systemd préférée quand elle existe
+  assert.equal((await resolveRelease('mariadb', '11.8')).file, `mariadb-11.8.6-linux-${ARCH}.tar.gz`);
+  await assert.rejects(resolveRelease('mariadb', '10.6'), /n’est plus proposée/);
+});
+
+test('MySQL et MariaDB : lecture des sources (dépôt apt, noms d’archives, API de MariaDB)', () => {
+  assert.equal(mysqlPackageVersion(packages('8.4.13.1')), '8.4.13.1');
+  assert.equal(mysqlPackageVersion('Package: mysql-community-server-core\nVersion: 1:9.7.4.1-1ubuntu24.04\n'), '9.7.4.1');
+  assert.equal(mysqlPackageVersion('Package: mysql-community-client\nVersion: 8.4.7-1debian13\n'), null);
+  assert.deepEqual(mysqlArchiveNames('8.4.7', 'x86_64', '2.39'), [
+    'mysql-8.4.7-linux-glibc2.28-x86_64-minimal.tar.xz',
+    'mysql-8.4.7-linux-glibc2.28-x86_64.tar.xz',
+    'mysql-8.4.7-linux-glibc2.17-x86_64-minimal.tar.xz',
+    'mysql-8.4.7-linux-glibc2.17-x86_64.tar.xz',
+  ]);
+  // système ancien (glibc 2.27) : seulement les archives glibc 2.17
+  assert.deepEqual(mysqlArchiveNames('8.4.7', 'aarch64', '2.27'), ['mysql-8.4.7-linux-glibc2.17-aarch64-minimal.tar.xz', 'mysql-8.4.7-linux-glibc2.17-aarch64.tar.xz']);
+  // lien http de l'API : https ; pas d'archive pour ARM
+  const data = { releases: { '12.3.4': { files: [{ file_name: 'mariadb-12.3.4-linux-systemd-x86_64.tar.gz', os: 'Linux', cpu: 'x86_64', file_download_url: 'http://downloads.mariadb.org/rest-api/mariadb/12.3.4/mariadb-12.3.4-linux-systemd-x86_64.tar.gz', checksum: { sha256sum: 'abc' } }] } } };
+  assert.deepEqual(mariadbArchive('12.3', data, 'x86_64'), {
+    series: '12.3',
+    version: '12.3.4',
+    url: 'https://downloads.mariadb.org/rest-api/mariadb/12.3.4/mariadb-12.3.4-linux-systemd-x86_64.tar.gz',
+    sha256: 'abc',
+    file: 'mariadb-12.3.4-linux-systemd-x86_64.tar.gz',
+  });
+  assert.equal(mariadbArchive('12.3', data, 'aarch64'), null);
+});
+
+test('MariaDB : journaux rendus lisibles', () => {
+  const at = '2026-01-01 10:00:00';
+  assert.equal(formatMariadbLog(`${at} 0 [Note] Starting MariaDB 12.3.4-MariaDB source revision e45 server_uid vIf= as process 853`), 'Démarrage de MariaDB 12.3.4');
+  assert.equal(formatMariadbLog(`${at} 0 [Note] /srv/data/runtime/mariadb-12.3.4/bin/mariadbd: ready for connections.`), 'Prêt : en attente de connexions');
+  assert.equal(formatMariadbLog(`${at} 0 [Note] InnoDB: Completed initialization of buffer pool`), null);
+  assert.equal(formatMariadbLog(`${at} 0 [Warning] Could not increase number of max_open_files to more than 20000 (request: 32235)`), null);
+  assert.equal(formatMariadbLog(`${at} 0 [ERROR] /srv/x/bin/mariadbd: Can't create/write to file '/srv/x.pid'`), '✖ mariadbd: Can\'t create/write to file \'/srv/x.pid\'');
+  assert.equal(formatMariadbLog(`${at} 0 [Warning] 'user' entry 'root@vm' ignored in --skip-name-resolve mode.`), null);
+  assert.equal(formatMariadbLog(`${at} 0 [Warning] 'proxies_priv' entry '@% root@vm' ignored in --skip-name-resolve mode.`), null);
+  assert.equal(formatMariadbLog(`${at} 0 [Warning] autre avertissement`), '⚠ autre avertissement');
+  assert.equal(formatMariadbLog("Version: '12.3.4-MariaDB'  socket: '/tmp/m.sock'  port: 3306  MariaDB Server"), null);
+  assert.equal(formatMariadbLog(`${at} 0 [Note] /srv/x/bin/mariadbd: Shutdown complete`), 'Arrêt terminé');
+  assert.equal(formatMariadbLog('ligne libre'), 'ligne libre');
+});
+
+test('MariaDB : fichier d’initialisation (root seul en local, admin sans accès aux tables système)', () => {
+  const sql = mariadbInitSql({ rootPassword: "r'1", adminPassword: 'secret' });
+  assert.match(sql, /^ALTER USER 'root'@'localhost' IDENTIFIED BY 'r\\'1';$/m);
+  // comptes root sans mot de passe de l'installation (127.0.0.1, ::1, nom de la machine) supprimés à chaque démarrage
+  assert.match(sql, /^BEGIN NOT ATOMIC FOR u IN \(SELECT user, host FROM mysql\.global_priv WHERE \(user = 'root' AND host <> 'localhost'\) OR user = ''\) DO EXECUTE IMMEDIATE CONCAT\('DROP USER '.*END FOR; END;$/m);
+  assert.match(sql, /^CREATE USER IF NOT EXISTS 'admin'@'%' IDENTIFIED BY 'secret';$/m);
+  assert.match(sql, /^REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'admin'@'%';$/m);
+  assert.match(sql, /^GRANT ALL PRIVILEGES ON `%`\.\* TO 'admin'@'%';$/m);
+  assert.match(sql, /^GRANT SHOW VIEW ON `mysql`\.\* TO 'admin'@'%';$/m);
+  assert.match(sql, /^GRANT SHOW VIEW ON `sys`\.\* TO 'admin'@'%';$/m);
+  // jamais de droit global ni de droit de donner des droits
+  assert.ok(!/ON \*\.\*/.test(sql));
+  assert.ok(!/WITH GRANT OPTION/.test(sql));
+  // une ligne par commande (le fichier d'initialisation est lu ligne par ligne)
+  assert.ok(sql.split('\n').filter(Boolean).every((l) => l.endsWith(';')));
 });
 
 const logText = (ctx, id) => ctx.panel.apps.logsFor(id).lines.map((l) => l.m).join('\n');
@@ -370,6 +487,76 @@ test('Base MySQL : initialisation, création de bases, nouveau mot de passe', as
 
     assert.equal((await ctx.request('DELETE', `/api/apps/${id}`)).status, 200);
     assert.ok(!existsSync(priv));
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Base MariaDB : installation, comptes, création de bases, journaux', async () => {
+  const ctx = await startTestPanel();
+  try {
+    await ctx.setupAdmin();
+    let res = await ctx.request('GET', '/api/databases/versions?engine=mariadb');
+    assert.equal(res.status, 200);
+    assert.equal(res.data.label, 'MariaDB');
+    assert.equal(res.data.series[0].series, '12.3');
+
+    res = await ctx.request('POST', '/api/apps', { body: { name: 'FiveM MariaDB', type: 'mariadb', source: 'empty', db: { series: 'latest' }, start: true } });
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    const { id } = res.data.app;
+    assert.ok(res.data.app.port >= 3306);
+    const app = await waitFor(async () => {
+      const a = await getApp(ctx, id);
+      return a.runtime.status === 'running' && a.dbInstalled ? a : null;
+    }, { timeout: 30_000 });
+    assert.equal(app.dbInstalled.version, '12.3.4');
+    assert.equal(app.dbInstalled.engine, 'mariadb');
+    assert.equal(app.db.series, '12.3');
+
+    // programme sans tests, documentation ni moteur RocksDB ; dossier créé par mariadb-install-db (sans base « test »)
+    const home = path.join(ctx.cfg.dataDir, 'runtime', 'mariadb-12.3.4');
+    assert.ok(existsSync(path.join(home, 'bin', 'mariadb')));
+    for (const skipped of ['mariadb-test', 'sql-bench', 'man', 'lib/plugin/ha_rocksdb.so']) assert.ok(!existsSync(path.join(home, skipped)), skipped);
+    const installArgs = JSON.parse(readFileSync(path.join(app.dir, 'data', 'fake-install.json'), 'utf8'));
+    for (const flag of ['--no-defaults', '--auth-root-authentication-method=normal', '--skip-test-db', `--basedir=${home}`]) assert.ok(installArgs.includes(flag), flag);
+    assert.match(readFileSync(path.join(app.dir, 'my.cnf'), 'utf8'), /Réglages de MariaDB/);
+
+    // lancement : pas d'options propres à MySQL ; fichier d'initialisation de MariaDB
+    const stateFile = path.join(app.dir, 'data', 'fake-state.json');
+    await waitFor(() => existsSync(stateFile), { timeout: 10_000 });
+    const state = JSON.parse(readFileSync(stateFile, 'utf8'));
+    for (const flag of ['--skip-name-resolve=ON', '--innodb-buffer-pool-size=256M', `--port=${app.port}`]) assert.ok(state.args.includes(flag), flag);
+    for (const flag of ['--partial-revokes=ON', '--mysqlx=OFF']) assert.ok(!state.args.includes(flag), flag);
+    assert.match(state.init, /BEGIN NOT ATOMIC/);
+    assert.match(state.init, /GRANT ALL PRIVILEGES ON `%`\.\*/);
+
+    const info = await waitFor(async () => {
+      const r = await ctx.request('GET', `/api/apps/${id}/database`);
+      return Array.isArray(r.data.databases) ? r.data : null;
+    }, { timeout: 15_000 });
+    assert.deepEqual(info.databases, []);
+    assert.equal(info.engine, 'mariadb');
+    assert.equal(state.admin, info.password);
+
+    // base pour FiveM ; doublon refusé avec un message clair (le client de MariaDB répète la requête avant l'erreur)
+    res = await ctx.request('POST', `/api/apps/${id}/database/databases`, { body: { name: 'fivem' } });
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    assert.deepEqual(res.data.databases, [{ name: 'fivem', size: 16384 }]);
+    res = await ctx.request('POST', `/api/apps/${id}/database/databases`, { body: { name: 'fivem' } });
+    assert.equal(res.status, 400);
+    assert.equal(res.data.error, 'La base « fivem » existe déjà');
+
+    // journaux : étapes utiles en français, notes d'InnoDB et avertissements attendus tus
+    const logs = logText(ctx, id);
+    assert.match(logs, /Démarrage de MariaDB 12\.3\.4/);
+    assert.match(logs, /Prêt : en attente de connexions/);
+    assert.doesNotMatch(logs, /InnoDB|max_open_files|PLEASE REMEMBER|Version: '/);
+
+    await ctx.request('POST', `/api/apps/${id}/stop`);
+    await waitFor(async () => (await getApp(ctx, id)).runtime.status === 'stopped', { timeout: 15_000 });
+    assert.match(logText(ctx, id), /Arrêt terminé/);
+    assert.equal((await ctx.request('DELETE', `/api/apps/${id}`)).status, 200);
+    await waitFor(() => !existsSync(home), { timeout: 10_000 });
   } finally {
     await ctx.close();
   }

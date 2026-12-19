@@ -170,7 +170,7 @@ export class Tunnel {
     } catch (err) {
       await rm(tmp, { force: true });
       this.log.system(`✖ Installation de cloudflared impossible : ${err.message}`);
-      throw new HttpError(502, `Installation de cloudflared impossible : ${err.message}`);
+      throw new HttpError(503, `Installation de cloudflared impossible : ${err.message}`);
     } finally {
       this.installing = false;
     }
@@ -302,12 +302,12 @@ export class Tunnel {
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {
-      throw new HttpError(502, `Cloudflare injoignable : ${err.message}`);
+      throw new HttpError(503, `Cloudflare injoignable : ${err.message}`);
     }
     const data = await res.json().catch(() => null);
     if (!data?.success) {
       const detail = data?.errors?.map((e) => e.message).join(', ') || `HTTP ${res.status}`;
-      throw new HttpError(res.status === 403 || res.status === 401 ? 400 : 502, `Cloudflare : ${detail}`);
+      throw new HttpError(res.status === 403 || res.status === 401 ? 400 : 503, `Cloudflare : ${detail}`);
     }
     return data.result;
   }
@@ -437,7 +437,7 @@ export class Tunnel {
       this.log.system(`Tunnel « ${tunnelName} » créé sur Cloudflare`);
     }
     const tunnelToken = await this.api('GET', `${base}/${tunnel.id}/token`);
-    if (typeof tunnelToken !== 'string' || !tunnelToken) throw new HttpError(502, 'Cloudflare n’a pas renvoyé le jeton du tunnel');
+    if (typeof tunnelToken !== 'string' || !tunnelToken) throw new HttpError(503, 'Cloudflare n’a pas renvoyé le jeton du tunnel');
 
     if (this.child) await this.stop({ persist: false });
     this.save({

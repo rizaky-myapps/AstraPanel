@@ -249,7 +249,7 @@ function renderBusy(el, app) {
 
 // ---- Connexion d'une base de données -------------------------------------------------------------------
 // Identifiants du compte « admin », adresses (cette machine, réseau local), chaînes de connexion prêtes à coller
-// dans un .env ou un server.cfg, et bases existantes (création d'une base pour MySQL)
+// dans un .env ou un server.cfg, et bases existantes (création d'une base pour MySQL et MariaDB)
 async function connectionTab(el, page, app) {
   const engine = DB_ENGINES[app.type];
   const mongo = app.type === 'mongodb';
@@ -271,7 +271,7 @@ async function connectionTab(el, page, app) {
     if (info.starting) timer = setTimeout(load, 3000);
   };
 
-  // base utilisée dans les exemples : la première existante (MySQL), sinon « fivem » ; MongoDB : « mabase »
+  // base utilisée dans les exemples : la première existante (MySQL, MariaDB), sinon « fivem » ; MongoDB : « mabase »
   const sampleDb = () => (mongo ? 'mabase' : info.databases?.[0]?.name || 'fivem');
   const uri = (host, password) =>
     mongo
@@ -302,7 +302,7 @@ async function connectionTab(el, page, app) {
           : ''}
         <div class="card">
           <div class="card-header">
-            <h2>${icon('key')} Connexion ${tip(mongo ? 'Compte « admin » de la base (rôle root, authentification SCRAM-SHA-256, base d’authentification « admin »). Les applications du panel se connectent à 127.0.0.1.' : 'Compte « admin » de la base : tous les droits sur vos bases (création, tables, comptes), sans accès aux tables système. Les applications du panel se connectent à 127.0.0.1.')}</h2>
+            <h2>${icon('key')} Connexion ${tip(mongo ? 'Compte « admin » de la base (rôle root, authentification SCRAM-SHA-256, base d’authentification « admin »). Les applications du panel se connectent à 127.0.0.1.' : 'Compte « admin » de la base : tous les droits sur vos bases (création, tables, vues, procédures), sans accès aux tables système. Les applications du panel se connectent à 127.0.0.1.')}</h2>
             <span class="spacer"></span>
             <span class="badge ${state[0]}">${state[1]}</span>
           </div>
@@ -396,7 +396,7 @@ async function connectionTab(el, page, app) {
         'Nouveau mot de passe ?',
         mongo
           ? 'L’ancien mot de passe ne fonctionnera plus : mettez-le à jour dans les applications qui utilisent la base.'
-          : 'L’ancien mot de passe ne fonctionnera plus : mettez-le à jour dans les applications qui utilisent la base. MySQL redémarre pour l’appliquer.',
+          : `L’ancien mot de passe ne fonctionnera plus : mettez-le à jour dans les applications qui utilisent la base. ${engine} redémarre pour l’appliquer.`,
         { confirmLabel: 'Changer le mot de passe' },
       );
       if (!ok) return;
@@ -1338,7 +1338,7 @@ function dbSettings(el, page, app) {
             </select>
           </div>
           <div class="field">
-            <label for="db-cache">Mémoire cache ${tip(app.type === 'mysql' ? 'Mémoire gardée pour les données les plus lues (innodb_buffer_pool_size).' : 'Mémoire gardée pour les données les plus lues (cache WiredTiger).')}</label>
+            <label for="db-cache">Mémoire cache ${tip(app.type !== 'mongodb' ? 'Mémoire gardée pour les données les plus lues (innodb_buffer_pool_size).' : 'Mémoire gardée pour les données les plus lues (cache WiredTiger).')}</label>
             <div class="input-unit"><input id="db-cache" type="number" name="cacheMb" value="${app.db?.cacheMb || 256}" min="128" step="64" /><span>Mo</span></div>
           </div>
           <div class="full">

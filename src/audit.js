@@ -6,7 +6,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 
 const KEEP = 10_000; // entrées conservées
 const ROLE = { admin: 'Administrateur', user: 'Utilisateur' };
-const TYPE = { bot: 'bot Discord', node: 'site Node.js', static: 'site statique', minecraft: 'serveur Minecraft', fivem: 'serveur FiveM', nas: 'NAS', mongodb: 'base MongoDB', mysql: 'base MySQL' };
+const TYPE = { bot: 'bot Discord', node: 'site Node.js', static: 'site statique', minecraft: 'serveur Minecraft', fivem: 'serveur FiveM', nas: 'NAS', mongodb: 'base MongoDB', mysql: 'base MySQL', mariadb: 'base MariaDB' };
 const TASKS = { deploy: 'Déploiement', install: 'Installation des dépendances', build: 'Build' };
 const FIELDS = {
   name: 'nom',

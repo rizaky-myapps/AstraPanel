@@ -17,7 +17,7 @@ ARM ou serveur loué (VPS) chez un hébergeur.
 7. [Héberger un bot Discord](#7-héberger-un-bot-discord)
 8. [Héberger un site web](#8-héberger-un-site-web)
 9. [Héberger un serveur de jeu (Minecraft, FiveM)](#9-héberger-un-serveur-de-jeu-minecraft-fivem)
-10. [Héberger une base de données (MongoDB, MySQL)](#10-héberger-une-base-de-données-mongodb-mysql)
+10. [Héberger une base de données (MongoDB, MySQL, MariaDB)](#10-héberger-une-base-de-données-mongodb-mysql-mariadb)
 11. [Gérer les fichiers d'une application](#11-gérer-les-fichiers-dune-application)
 12. [Mettre vos sites en ligne sur Internet](#12-mettre-vos-sites-en-ligne-sur-internet)
 13. [Déploiement automatique depuis GitHub](#13-déploiement-automatique-depuis-github)
@@ -580,26 +580,27 @@ avec une IPv4 partagée. Aucune autre application ne peut les prendre.
   sous-domaine (`*.mondomaine.fr`), et un nom à deux niveaux comme `txadmin.rp.mondomaine.fr` serait refusé en HTTPS
   (sauf avec l'option payante *Advanced Certificate Manager*). Le panel le signale en vérifiant le nom.
 
-## 10. Héberger une base de données (MongoDB, MySQL)
+## 10. Héberger une base de données (MongoDB, MySQL, MariaDB)
 
 AstraPanel crée aussi des **bases de données** pour vos applications : **MongoDB**, surtout pour les sites et les bots
-Node.js (avec mongoose, par exemple), et **MySQL**, celle qu'attendent les serveurs FiveM (oxmysql, ESX, QBCore,
-recettes txAdmin). Le panel télécharge le serveur officiel (MongoDB Community, MySQL Community), le règle, crée le
-compte `admin` et le démarre : rien à installer avec `apt`.
+Node.js (avec mongoose, par exemple), et **MySQL** ou **MariaDB**, celles qu'attendent les serveurs FiveM (oxmysql,
+ESX, QBCore, recettes txAdmin). MariaDB est compatible MySQL : mêmes ressources FiveM, mêmes outils, mêmes chaînes de
+connexion. Le panel télécharge le serveur officiel (MongoDB Community, MySQL Community, MariaDB Community Server), le
+règle, crée le compte `admin` et le démarre : rien à installer avec `apt`.
 
 ### 10.1 Créer la base
 
 1. **Nouvelle application** → **Type d'application** : **Base de données**.
-2. **Moteur** : **MongoDB** (sites et bots) ou **MySQL** (serveurs FiveM).
-3. **Version** : laissez **Dernière**, ou choisissez une version précise (MySQL : versions LTS, à support long). Elle
-   est fixée à la création ; **Déploiement → Mettre à jour le serveur** installe ensuite ses correctifs.
+2. **Moteur** : **MongoDB** (sites et bots), **MySQL** ou **MariaDB** (serveurs FiveM).
+3. **Version** : laissez **Dernière**, ou choisissez une version précise (MySQL et MariaDB : versions LTS, à support
+   long). Elle est fixée à la création ; **Déploiement → Mettre à jour le serveur** installe ensuite ses correctifs.
 4. **Accès** : **Cette machine** (conseillé : seules les applications du panel s'y connectent) ou **Réseau local**
    (aussi vos autres appareils, pour un logiciel comme MongoDB Compass, HeidiSQL ou DBeaver). La base n'est
    **jamais** ouverte sur Internet : son port n'est pas ouvert dans la box et elle ne peut pas avoir de nom de domaine.
 5. **Mémoire cache** : mémoire gardée pour les données les plus lues (256 Mo suffisent pour commencer).
-6. **Port** : laissez vide (27017 pour MongoDB, 3306 pour MySQL, ou le suivant s'il est déjà pris).
-7. **Créer la base** : la console montre le téléchargement puis le démarrage. Le premier lancement de MySQL prend
-   quelques secondes de plus (création des fichiers de la base).
+6. **Port** : laissez vide (27017 pour MongoDB, 3306 pour MySQL et MariaDB, ou le suivant s'il est déjà pris).
+7. **Créer la base** : la console montre le téléchargement puis le démarrage. Le premier lancement de MySQL ou de
+   MariaDB prend quelques secondes de plus (création des fichiers de la base).
 
 Le programme est téléchargé une seule fois par version : deux bases de la même version le partagent. Sur Ubuntu 24.04,
 MySQL a besoin de la bibliothèque `libaio`, que le panel récupère tout seul ; s'il en manque une autre, la console
@@ -607,6 +608,9 @@ donne la commande à lancer dans le **Shell** (`sudo apt install …`).
 
 MongoDB 5 et plus demande un processeur récent : **AVX** sur PC, **ARMv8.2** sur carte ARM (Raspberry Pi 5 oui,
 Raspberry Pi 4 non). Sans lui, aucune version n'est proposée.
+
+MariaDB ne publie ses archives Linux que pour les **PC (x86-64)** : sur un Raspberry Pi, choisissez MySQL. Son
+programme est plus gros (environ 450 Mo à télécharger, 900 Mo sur le disque, partagés entre vos bases MariaDB).
 
 ### 10.2 Se connecter à la base
 
@@ -623,29 +627,29 @@ Exemples :
   `MONGODB_URI=mongodb://admin:<mot de passe>@127.0.0.1:27017/monbot?authSource=admin`, puis dans le code
   `await mongoose.connect(process.env.MONGODB_URI)`. Remplacez `monbot` par le nom de votre base : MongoDB la crée à
   la première écriture.
-- **Serveur FiveM avec MySQL** : dans **Connexion → Bases**, créez la base `fivem` (**Créer la base**), puis copiez la
-  ligne **FiveM (server.cfg)** dans le `server.cfg` du serveur FiveM (onglet **Fichiers** du serveur) :
+- **Serveur FiveM avec MySQL ou MariaDB** : dans **Connexion → Bases**, créez la base `fivem` (**Créer la base**),
+  puis copiez la ligne **FiveM (server.cfg)** dans le `server.cfg` du serveur FiveM (onglet **Fichiers** du serveur) :
   `set mysql_connection_string "mysql://admin:<mot de passe>@127.0.0.1:3306/fivem?charset=utf8mb4"`. Avec txAdmin, la
   recette (ESX, QBCore…) demande les mêmes informations à l'installation : hôte `127.0.0.1`, port, utilisateur
-  `admin`, mot de passe et base `fivem`.
+  `admin`, mot de passe et base `fivem` (txAdmin peut aussi créer la base lui-même).
 
-Le compte `admin` a tous les droits sur vos bases (bases, tables, comptes pour vos applications), mais pas sur les
+Le compte `admin` a tous les droits sur vos bases (création de bases, tables, vues, procédures), mais pas sur les
 bases système du serveur. Le panel garde son propre compte interne, jamais affiché.
 
-**Nouveau mot de passe** (droit « Modifier les paramètres ») : l'ancien cesse de fonctionner tout de suite (MySQL
-redémarre pour l'appliquer) ; mettez-le à jour dans vos applications.
+**Nouveau mot de passe** (droit « Modifier les paramètres ») : l'ancien cesse de fonctionner tout de suite (MySQL et
+MariaDB redémarrent pour l'appliquer) ; mettez-le à jour dans vos applications.
 
 ### 10.3 Gérer la base
 
 - **Console** : journaux du serveur (démarrage, avertissements, erreurs). Une base ne lit pas de commandes : utilisez
   vos outils habituels (mongosh, client mysql, Compass, HeidiSQL…).
 - **Paramètres** : port, accès, mémoire cache (la base redémarre pour les appliquer), redémarrage automatique,
-  démarrage avec la machine. MySQL : le fichier `my.cnf` du dossier de la base (onglet **Fichiers**) accepte d'autres
-  réglages, lus au démarrage.
+  démarrage avec la machine. MySQL et MariaDB : le fichier `my.cnf` du dossier de la base (onglet **Fichiers**)
+  accepte d'autres réglages, lus au démarrage.
 - **Arrêter** : la base écrit ses données sur le disque avant de s'arrêter (jusqu'à une minute pour une grosse base) ;
   évitez **Forcer l'arrêt**.
 - **Sauvegarde** : les données sont dans le dossier `data` de la base. Arrêtez la base avant de copier ce dossier, ou
-  utilisez `mongodump` / `mysqldump`. Une archive ne s'importe pas dans une base (ses fichiers sont écrits par son
+  utilisez `mongodump` / `mysqldump` / `mariadb-dump`. Une archive ne s'importe pas dans une base (ses fichiers sont écrits par son
   serveur seulement).
 - **Supprimer** la base efface toutes ses données.
 - **Utilisateurs** : le droit « Voir les identifiants (Connexion) » donne l'onglet Connexion à un membre.

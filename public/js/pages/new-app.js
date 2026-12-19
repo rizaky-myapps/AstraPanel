@@ -12,7 +12,7 @@ const TYPES = [
   { id: 'node', title: 'Site Node.js', desc: 'Express, Fastify, Next.js… Le port est fourni via la variable PORT.', icon: 'globe', placeholder: 'Mon site' },
   { id: 'static', title: 'Site statique', desc: 'HTML / CSS / JS, ou le résultat d’un build (Vite, React…).', icon: 'layers', placeholder: 'Mon site' },
   { id: 'game', title: 'Serveur de jeu', desc: 'Minecraft (Paper, Forge, Vanilla) ou FiveM : le panel télécharge le serveur, puis le démarre. Choisissez le jeu à l’étape 2.', icon: 'cube', placeholder: 'Mon serveur' },
-  { id: 'database', title: 'Base de données', desc: 'MongoDB ou MySQL : le panel télécharge le serveur de base de données, crée le compte « admin » et le démarre. Choisissez le moteur à l’étape 2.', icon: 'database', placeholder: 'Ma base' },
+  { id: 'database', title: 'Base de données', desc: 'MongoDB, MySQL ou MariaDB : le panel télécharge le serveur de base de données, crée le compte « admin » et le démarre. Choisissez le moteur à l’étape 2.', icon: 'database', placeholder: 'Ma base' },
   { id: 'nas', title: 'NAS', desc: 'Un dossier de stockage, sans programme : fichiers, SFTP et lecteur réseau. Réservé aux administrateurs.', icon: 'disk', placeholder: 'Mon NAS' },
 ];
 const GAMES = [
@@ -22,9 +22,15 @@ const GAMES = [
 const ENGINES = [
   { id: 'mongodb', title: 'MongoDB', desc: 'Sites et bots', icon: 'leaf', port: 27017 },
   { id: 'mysql', title: 'MySQL', desc: 'Serveurs FiveM', icon: 'database', port: 3306 },
+  { id: 'mariadb', title: 'MariaDB', desc: 'Compatible MySQL', icon: 'waves', port: 3306 },
 ];
+const SERIES_TIPS = {
+  mongodb: 'Versions de MongoDB Community pour le système de cette machine.',
+  mysql: 'Versions LTS (support long) de MySQL Community.',
+  mariadb: 'Versions LTS (support long) de MariaDB Community Server, pour PC (x86-64).',
+};
 // types que ce compte peut créer (Paramètres → Utilisateurs) ; NAS : administrateurs seulement
-const allowedTypes = () => state.user?.perms?.createTypes || ['bot', 'node', 'static', 'minecraft', 'fivem', 'mongodb', 'mysql'];
+const allowedTypes = () => state.user?.perms?.createTypes || ['bot', 'node', 'static', 'minecraft', 'fivem', 'mongodb', 'mysql', 'mariadb'];
 // nom de domaine obligatoire pour ce compte (Paramètres → Utilisateurs → Permissions)
 const mustDomain = () => Boolean(state.user?.perms?.requireDomain);
 const domainNote = () => html`<span class="faint">(${mustDomain() ? 'obligatoire' : 'optionnel'})</span>`;
@@ -195,7 +201,7 @@ export function renderNewApp(view) {
                 : ''}
               ${isDb
                 ? html`<div class="field full">
-                      <label>Moteur ${tip('MongoDB : bases de documents (JSON), idéal pour un site ou un bot Node.js (mongoose). MySQL : bases SQL, celles qu’attendent les ressources FiveM (oxmysql, ESX, QBCore).')}</label>
+                      <label>Moteur ${tip('MongoDB : bases de documents (JSON), idéal pour un site ou un bot Node.js (mongoose). MySQL : bases SQL, celles qu’attendent les ressources FiveM (oxmysql, ESX, QBCore). MariaDB : bases SQL compatibles MySQL (mêmes ressources FiveM, mêmes outils), logiciel libre, pour PC (x86-64).')}</label>
                       <div class="choices game-choices">
                         ${ENGINES.map(
                           (d) => html`<button type="button" class="choice ${d.id === f.db.engine ? 'selected' : ''}" data-engine="${d.id}" ${allowedTypes().includes(d.id) ? '' : 'disabled'} title="${allowedTypes().includes(d.id) ? '' : 'Votre compte ne peut pas créer ce type de base'}">
@@ -206,7 +212,7 @@ export function renderNewApp(view) {
                       </div>
                     </div>
                     <div class="field">
-                      <label for="db-series">Version ${tip(f.db.engine === 'mysql' ? 'Versions LTS (support long) de MySQL Community. Fixée à la création : « Déployer maintenant » installe ensuite les correctifs de cette version.' : 'Versions de MongoDB Community pour le système de cette machine. Fixée à la création : « Déployer maintenant » installe ensuite les correctifs de cette version.')}</label>
+                      <label for="db-series">Version ${tip(`${SERIES_TIPS[f.db.engine]} Fixée à la création : « Déployer maintenant » installe ensuite les correctifs de cette version.`)}</label>
                       <select id="db-series" name="dbSeries" ${versions?.series ? '' : 'disabled'}>
                         ${versions?.series
                           ? html`<option value="latest" ${f.db.series === 'latest' ? 'selected' : ''}>Dernière (${versions.series[0].version})</option>
@@ -223,7 +229,7 @@ export function renderNewApp(view) {
                       </select>
                     </div>
                     <div class="field">
-                      <label for="db-cache">Mémoire cache ${tip(f.db.engine === 'mysql' ? 'Mémoire gardée pour les données les plus lues (innodb_buffer_pool_size). Plus elle est grande, plus la base est rapide, mais elle est prise sur la mémoire de la machine.' : 'Mémoire gardée pour les données les plus lues (cache WiredTiger). Plus elle est grande, plus la base est rapide, mais elle est prise sur la mémoire de la machine.')}</label>
+                      <label for="db-cache">Mémoire cache ${tip(f.db.engine !== 'mongodb' ? 'Mémoire gardée pour les données les plus lues (innodb_buffer_pool_size). Plus elle est grande, plus la base est rapide, mais elle est prise sur la mémoire de la machine.' : 'Mémoire gardée pour les données les plus lues (cache WiredTiger). Plus elle est grande, plus la base est rapide, mais elle est prise sur la mémoire de la machine.')}</label>
                       <div class="input-unit"><input id="db-cache" type="number" name="dbCache" value="${f.db.cacheMb}" min="128" ${versions?.memory ? html`max="${versions.memory}"` : ''} step="64" /><span>Mo</span></div>
                     </div>
                     <div class="field">

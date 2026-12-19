@@ -156,22 +156,33 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   `sv_licenseKey`, `sv_hostname`, `sv_maxclients` réécrites à chaque démarrage (`writeServerCfg`). Le jeu est ouvert
   dans la box en TCP et UDP ; son domaine est « DNS uniquement » (`kind: 'fivem'`, sans SRV). Arrêt : `quit`
   (server.cfg) ou SIGTERM. Variables `ASTRA_FIVEM_API`, `ASTRA_FIVEM_DATA`.
-- Bases de données (`src/apps/database.js`) : types `mongodb` et `mysql`, créés vides (`source: 'empty'`), rangés
+- Bases de données (`src/apps/database.js`) : types `mongodb`, `mysql` et `mariadb` (`isSqlDb` : MySQL et MariaDB),
+  créés vides (`source: 'empty'`), rangés
   avec les serveurs (`appDirs.servers`). Réglages `app.db` (`series` fixée à la création, `access` `local` | `lan`,
   `cacheMb` de 128 Mo à la mémoire de la machine, `cleanDatabase`) ; mot de passe d'`admin` dans `app.db.password` et
   secret interne du panel dans `app.dbSecret`, jamais renvoyés par `serialize` : seul `GET /api/apps/:id/database`
-  (droit `env`) donne les identifiants. Port habituel (27017, 3306) ou le suivant libre (`allocateDbPort`), jamais
+  (droit `env`) donne les identifiants. Port habituel (27017, 3306 pour MySQL et MariaDB) ou le suivant libre
+  (`allocateDbPort`), jamais
   ouvert dans la box ni publié sur un domaine.
   - Programme : MongoDB d'après `downloads.mongodb.org/current.json` (édition `targeted`, cible choisie d'après
     `/etc/os-release` par `mongoTargets` : Ubuntu, Debian puis l'Ubuntu de même époque sur ARM, RHEL ; versions 5+
-    seulement avec AVX ou ARMv8.2 `atomics`, `mongoCpuOk`), empreinte SHA-256, seul `bin/mongod` extrait. MySQL :
-    séries LTS de `dev.mysql.com/downloads/mysql/`, archive « Linux - Generic » glibc 2.28 (de préférence `minimal`),
-    empreinte MD5, sans `mysql-test`, `docs`, `man`, `include` ni binaires de débogage. Un dossier par version,
+    seulement avec AVX ou ARMv8.2 `atomics`, `mongoCpuOk`), empreinte SHA-256, seul `bin/mongod` extrait. MySQL
+    (`dev.mysql.com` refuse les programmes : 403) : séries LTS d'après les composants `mysql-X.Y-lts` du dépôt apt
+    officiel (`repo.mysql.com/apt/debian/dists/trixie/Release`), version d'après le paquet
+    `mysql-community-server-core` de chaque `Packages` (`mysqlPackageVersion`), archive « Linux - Generic » sur
+    `cdn.mysql.com/Downloads/MySQL-X.Y/` (`mysqlArchiveNames` : glibc 2.28 puis 2.17 selon la glibc de la machine,
+    `minimal` puis complète ; la première dont le fichier `.md5` existe), empreinte MD5, sans `mysql-test`, `docs`,
+    `man`, `include` ni binaires de débogage. MariaDB : séries « Long Term Support » stables de l'API
+    `downloads.mariadb.org/rest-api/mariadb/`, puis `…/<série>/latest/` : archive `mariadb-<v>-linux-<arch>.tar.gz`
+    ou `-linux-systemd-` (`mariadbArchive` ; x86-64 seulement, MariaDB n'en publie pas pour ARM), empreinte SHA-256,
+    sans `mariadb-test`, `sql-bench`, `docs`, `man`, `include` ni `ha_rocksdb.so`. Un dossier par version,
     `data/runtime/<moteur>-<version>`, partagé (`ensureServer`, une installation à la fois par version) et supprimé
     quand plus aucune base ne l'utilise ni ne l'exécute (`pruneRuntimes`). Bibliothèques manquantes (`ldd`) :
     `apt-get download` + `dpkg-deb -x` dans `data/runtime/libs` (`LD_LIBRARY_PATH`) pour `libaio` (`libaio1t64` sur
     Ubuntu 24.04), `libnuma`, `libtinfo`, `libncurses` ; sinon erreur avec la commande `sudo apt install` à lancer.
-  - Dossier privé `data/databases/<id>` (0700) : `init.sql` (0600), socket MySQL (dans `/tmp` si le chemin dépasse
+    Erreurs de liste des versions en 503, jamais 502 : Cloudflare remplace les réponses 502 par sa propre page, sans
+    le message (même règle pour Minecraft, le tunnel et l'UPnP).
+  - Dossier privé `data/databases/<id>` (0700) : `init.sql` (0600), socket MySQL / MariaDB (dans `/tmp` si le chemin dépasse
     100 caractères), `client.cnf` le temps d'une requête, `fichiers/` (`secure_file_priv`).
   - MySQL : `mysqld --initialize-insecure` une fois (dossier `data/`), puis à chaque démarrage `--defaults-file=my.cnf`
     (modifiable, écrit une fois) et, par-dessus, `--port`, `--bind-address` (`127.0.0.1` et `::1`, ou `*`),
@@ -181,6 +192,15 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
     `CREATE USER`, `PROCESS`, `SHUTDOWN`…) et les lui retire sur `mysql.*` et `sys.*` (révocations partielles) : il
     ne peut pas se donner les droits de root. Requêtes du panel (liste et création des bases) : client `bin/mysql`
     en root par le socket. Journaux mis en forme par `formatMysqlLog`.
+  - MariaDB : `scripts/mariadb-install-db --no-defaults --auth-root-authentication-method=normal --skip-test-db` une
+    fois (sortie tue sauf erreurs), puis `bin/mariadbd` avec les mêmes options que MySQL sauf `--mysqlx` et
+    `--partial-revokes` (absents de MariaDB). `init.sql` (`mariadbInitSql`, une commande par ligne) refixe le mot de
+    passe de `root`@`localhost`, supprime les comptes root sans mot de passe créés par l'installation (`127.0.0.1`,
+    `::1`, nom de la machine : boucle `BEGIN NOT ATOMIC FOR … DROP USER`), puis remet les droits d'`admin`@`%` à
+    zéro : `ALL PRIVILEGES ON \`%\`.*` (aucun droit global, pas de `GRANT OPTION`) et `SHOW VIEW` sur `mysql` et
+    `sys` (MariaDB retient la ligne de `mysql.db` la plus précise, pas la somme : `admin` ne lit ni n'écrit les
+    tables système). Client `bin/mariadb` (il répète la requête fautive avant `ERROR …` : seule cette ligne est
+    gardée). Journaux par `formatMariadbLog` (notes d'InnoDB tues ; démarrage, prêt, arrêt en français).
   - MongoDB : `mongod --auth --nounixsocket --bind_ip 127.0.0.1,::1` (ou `--bind_ip_all`)
     `--wiredTigerCacheSizeGB`, `GLIBC_TUNABLES=glibc.pthread.rseq=0`. Client sans dépendance (`src/apps/mongo-wire.js` :
     OP_MSG, BSON, SCRAM-SHA-256 avec vérification de la signature du serveur). Après chaque démarrage,
@@ -190,8 +210,8 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   - Arrêt : SIGTERM puis SIGKILL après 60 s (`DB_STOP_TIMEOUT`, sous les 90 s de `TimeoutStopSec`). Pas d'entrée
     standard, de tâche autre que `deploy` ni d'import d'archive. Un changement de port, d'accès ou de cache redémarre
     la base. Nouveau mot de passe (`POST /api/apps/:id/database/password`, droit `settings`) : `updateUser` en direct
-    (MongoDB), redémarrage (MySQL). Variables de test : `ASTRA_MONGODB_VERSIONS`, `ASTRA_MYSQL_DOWNLOADS`,
-    `ASTRA_MYSQL_GET`, `ASTRA_OS_RELEASE`, `ASTRA_CPUINFO`.
+    (MongoDB), redémarrage (MySQL, MariaDB). Variables de test : `ASTRA_MONGODB_VERSIONS`, `ASTRA_MYSQL_REPO`,
+    `ASTRA_MYSQL_CDN`, `ASTRA_MARIADB_API`, `ASTRA_OS_RELEASE`, `ASTRA_CPUINFO`.
 - Ports attitrés : `app.extraPorts` (15 × `{ port, label, proto, open }`), bloc libre de préférence juste après le
   port du serveur (`allocateExtraPorts`, jamais 30120 ni un port d'une autre application, du SFTP ou d'une
   redirection), réservé au démarrage pour les serveurs plus anciens (`ensureExtraPorts`). `usedPorts()` les compte pour
@@ -323,7 +343,7 @@ install.sh           installation / mise à jour sur la machine
   toutes les applications) est présente, et l'application concernée est alors arrêtée sans relance ; enfin le verrou
   `data/panel.pid` empêche deux panels de tourner sur le même dossier de données.
 - **Bases de données** : elles n'écoutent que sur la machine (ou le réseau local si on le choisit), jamais via la box ni
-  le tunnel. Le compte `admin` montré dans le panel n'a aucun droit sur les tables système (MySQL) ; le compte
+  le tunnel. Le compte `admin` montré dans le panel n'a aucun droit sur les tables système (MySQL, MariaDB) ; le compte
   interne du panel n'est jamais affiché. Comme toute application, leurs fichiers sont lisibles par les autres
   applications (même utilisateur système).
 - **Toutes les applications tournent sous le même utilisateur** : une application peut lire les fichiers des

@@ -11,17 +11,19 @@ import { download } from './minecraft.js';
 import { baseEnv, runCommand } from './process.js';
 import { MongoWire, isAuthError } from './mongo-wire.js';
 
-// Bases de données : MongoDB (sites, bots) et MySQL (serveurs FiveM : oxmysql, txAdmin). Chaque base est une
-// application du panel avec son propre serveur, son port et son dossier de données ; le programme (mongod, mysqld) est
-// téléchargé une fois par version dans data/runtime (binaires officiels, sans droits root) et partagé.
+// Bases de données : MongoDB (sites, bots), MySQL et MariaDB (serveurs FiveM : oxmysql, txAdmin). Chaque base est une
+// application du panel avec son propre serveur, son port et son dossier de données ; le programme (mongod, mysqld,
+// mariadbd) est téléchargé une fois par version dans data/runtime (binaires officiels, sans droits root) et partagé.
 // Comptes : « admin » pour les applications (mot de passe affiché dans l'onglet Connexion) et un compte interne du
-// panel, jamais affiché (MongoDB : « astrapanel », MySQL : « root » par le socket local).
+// panel, jamais affiché (MongoDB : « astrapanel », MySQL et MariaDB : « root » par le socket local).
 
 const execFileAsync = promisify(execFile);
-export const DB_TYPES = ['mongodb', 'mysql'];
+export const DB_TYPES = ['mongodb', 'mysql', 'mariadb'];
 export const isDatabase = (type) => DB_TYPES.includes(type);
-export const DB_LABELS = { mongodb: 'MongoDB', mysql: 'MySQL' };
-export const DB_PORTS = { mongodb: 27017, mysql: 3306 };
+// MySQL et MariaDB : même famille (SQL, port 3306, client mysql, mêmes chaînes de connexion)
+export const isSqlDb = (type) => type === 'mysql' || type === 'mariadb';
+export const DB_LABELS = { mongodb: 'MongoDB', mysql: 'MySQL', mariadb: 'MariaDB' };
+export const DB_PORTS = { mongodb: 27017, mysql: 3306, mariadb: 3306 };
 export const DB_ACCESS = { local: 'Cette machine', lan: 'Réseau local' };
 export const DB_ADMIN_USER = 'admin';
 export const MONGO_INTERNAL_USER = 'astrapanel';
@@ -29,11 +31,16 @@ export const DB_DEFAULTS = { series: 'latest', access: 'local', cacheMb: 256 };
 export const DATA_DIR = 'data';
 export const CACHE_MIN = 128;
 const HEADERS = { 'User-Agent': 'AstraPanel (https://github.com/rizaky-myapps/AstraPanel)' };
-const SYSTEM_SCHEMAS = { mongodb: ['admin', 'config', 'local'], mysql: ['mysql', 'information_schema', 'performance_schema', 'sys'] };
+const SQL_SCHEMAS = ['mysql', 'information_schema', 'performance_schema', 'sys'];
+const SYSTEM_SCHEMAS = { mongodb: ['admin', 'config', 'local'], mysql: SQL_SCHEMAS, mariadb: SQL_SCHEMAS };
+// Sources faites pour les programmes (le site dev.mysql.com les refuse) : liste des versions de MongoDB ; dépôt apt
+// officiel de MySQL (séries LTS et dernière version de chacune) et son CDN (archives « Linux - Generic » et leur MD5) ;
+// API de téléchargement de MariaDB (versions, archives, empreintes)
 const api = () => ({
   mongodb: process.env.ASTRA_MONGODB_VERSIONS || 'https://downloads.mongodb.org/current.json',
-  mysql: process.env.ASTRA_MYSQL_DOWNLOADS || 'https://dev.mysql.com/downloads/mysql/',
-  mysqlGet: process.env.ASTRA_MYSQL_GET || 'https://dev.mysql.com/get/Downloads',
+  mysqlRepo: (process.env.ASTRA_MYSQL_REPO || 'https://repo.mysql.com/apt/debian/dists/trixie').replace(/\/$/, ''),
+  mysqlCdn: (process.env.ASTRA_MYSQL_CDN || 'https://cdn.mysql.com/Downloads').replace(/\/$/, ''),
+  mariadb: (process.env.ASTRA_MARIADB_API || 'https://downloads.mariadb.org/rest-api/mariadb').replace(/\/$/, ''),
 });
 
 // Mot de passe aléatoire sans caractère à échapper (URL de connexion, SQL)
@@ -123,7 +130,7 @@ const CACHE_FOR = 3600_000;
 
 async function fetchText(url, signal) {
   const res = await fetch(url, { headers: HEADERS, signal: signal || AbortSignal.timeout(20_000) });
-  if (!res.ok) throw new Error(`${new URL(url).host} a répondu ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(`${new URL(url).host} a répondu ${res.status}`), { status: res.status });
   return res.text();
 }
 
@@ -145,14 +152,66 @@ async function mongoReleases(signal) {
   return out.sort((a, b) => versionCmp(b.version, a.version));
 }
 
-// MySQL : séries LTS (8.4, 9.7…) de la page de téléchargement officielle
+// MySQL : séries LTS (8.4, 9.7…) du dépôt apt officiel (composants « mysql-X.Y-lts »), avec la dernière version de
+// chacune (paquet du serveur). Les archives « Linux - Generic » sortent en même temps que les paquets.
 async function mysqlSeries(signal) {
-  const page = await fetchText(api().mysql, signal);
+  const { mysqlRepo } = api();
+  const release = await fetchText(`${mysqlRepo}/Release`, signal);
+  const components = /^Components:(.*)$/m.exec(release)?.[1] || '';
+  const series = [...new Set([...components.matchAll(/(?:^|\s)mysql-(\d+\.\d+)-lts(?=\s|$)/g)].map((m) => m[1]))];
+  const out = await Promise.all(
+    series.map(async (s) => {
+      const version = mysqlPackageVersion(await fetchText(`${mysqlRepo}/mysql-${s}-lts/binary-amd64/Packages`, signal));
+      return version?.startsWith(`${s}.`) ? { series: s, version } : null;
+    }),
+  );
+  return out.filter(Boolean).sort((a, b) => versionCmp(b.series, a.series));
+}
+
+// Version du serveur dans un index « Packages » du dépôt apt (« Version: 8.4.13.1-1debian13 » → 8.4.13.1)
+export function mysqlPackageVersion(text) {
+  const versions = String(text)
+    .split(/\n\s*\n/)
+    .filter((p) => /^Package: mysql-community-server-core$/m.test(p))
+    .map((p) => /^Version: (?:\d+:)?(\d+(?:\.\d+)+)-/m.exec(p)?.[1])
+    .filter(Boolean);
+  return versions.sort(versionCmp).pop() || null;
+}
+
+// Archives « Linux - Generic » possibles pour cette version, de la préférée à la plus large : version minimale (sans
+// débogage) puis complète ; glibc 2.28 puis 2.17 (systèmes plus anciens)
+export function mysqlArchiveNames(version, arch = ARCH, libc = glibc()) {
   const out = [];
-  for (const m of page.matchAll(/<option value="(\d+\.\d+)"\s*(?:selected="selected")?\s*>\s*([\d.]+)\s+LTS\s*</g)) {
-    if (!out.some((s) => s.series === m[1])) out.push({ series: m[1], version: m[2] });
+  for (const g of ['2.28', '2.17']) {
+    if (libc && versionCmp(libc, g) < 0) continue;
+    for (const minimal of [true, false]) out.push(`mysql-${version}-linux-glibc${g}-${arch}${minimal ? '-minimal' : ''}.tar.xz`);
   }
-  return out.sort((a, b) => versionCmp(b.series, a.series));
+  return out;
+}
+
+// MariaDB : séries LTS (11.4, 11.8, 12.3…) de l'API officielle, avec l'archive Linux de leur dernière version pour ce
+// processeur (MariaDB n'en publie que pour les PC x86-64)
+async function mariadbReleases(signal) {
+  const base = api().mariadb;
+  const majors = JSON.parse(await fetchText(`${base}/`, signal)).major_releases || [];
+  const lts = majors.filter((m) => m.release_status === 'Stable' && /long term/i.test(m.release_support_type || '') && /^\d+\.\d+$/.test(m.release_id));
+  const out = await Promise.all(lts.map(async (m) => mariadbArchive(m.release_id, JSON.parse(await fetchText(`${base}/${m.release_id}/latest/`, signal)))));
+  return out.filter(Boolean).sort((a, b) => versionCmp(b.version, a.version));
+}
+
+// Archive d'une version (réponse de …/<série>/latest/) : sans systemd si elle existe, sinon « linux-systemd »
+export function mariadbArchive(series, data, arch = ARCH) {
+  for (const [version, release] of Object.entries(data?.releases || {})) {
+    if (!/^\d+\.\d+\.\d+$/.test(version) || !version.startsWith(`${series}.`)) continue;
+    const files = (release.files || []).filter((f) => f.os === 'Linux' && f.cpu === arch && f.file_download_url);
+    const named = (kind) => files.find((f) => f.file_name === `mariadb-${version}-linux-${kind}${arch}.tar.gz`);
+    const f = named('') || named('systemd-');
+    if (!f) continue;
+    // lien de l'API en http : la même adresse en https (redirige vers un miroir)
+    const url = f.file_download_url.replace(/^http:\/\/downloads\.mariadb\.org\//, 'https://downloads.mariadb.org/');
+    return { series, version, url, sha256: f.checksum?.sha256sum || null, file: f.file_name };
+  }
+  return null;
 }
 
 export async function listSeries(engine) {
@@ -161,12 +220,16 @@ export async function listSeries(engine) {
   if (hit && Date.now() - hit.at < CACHE_FOR) return hit.data;
   let data;
   try {
-    data = engine === 'mongodb' ? (await mongoReleases()).map(({ series, version }) => ({ series, version })) : await mysqlSeries();
+    if (engine === 'mysql') data = await mysqlSeries();
+    else data = (engine === 'mongodb' ? await mongoReleases() : await mariadbReleases()).map(({ series, version }) => ({ series, version }));
   } catch (err) {
-    throw new HttpError(502, `Liste des versions de ${DB_LABELS[engine]} indisponible : ${err.message}`);
+    // 503 et non 502 : Cloudflare (tunnel) remplace les réponses 502 par sa propre page, sans le message
+    throw new HttpError(503, `Liste des versions de ${DB_LABELS[engine]} indisponible : ${err.message}`);
   }
   if (!data.length) {
-    const why = engine === 'mongodb' && !mongoCpuOk(5) ? ' : MongoDB 5 et plus demande un processeur avec AVX (PC) ou ARMv8.2 (Raspberry Pi 5)' : '';
+    let why = '';
+    if (engine === 'mongodb' && !mongoCpuOk(5)) why = ' : MongoDB 5 et plus demande un processeur avec AVX (PC) ou ARMv8.2 (Raspberry Pi 5)';
+    if (engine === 'mariadb' && ARCH !== 'x86_64') why = ' : MariaDB ne publie ses archives Linux que pour les PC (x86-64) ; choisissez MySQL';
     throw new HttpError(400, `Aucune version de ${DB_LABELS[engine]} pour cette machine${why}`);
   }
   cache.set(engine, { at: Date.now(), data });
@@ -182,29 +245,41 @@ export async function resolveRelease(engine, series = 'latest', signal) {
     if (!r) throw new Error(series === 'latest' ? 'aucune version de MongoDB pour cette machine' : `MongoDB ${series} n’existe pas pour cette machine`);
     return { ...r, file: path.basename(new URL(r.url).pathname), label: `MongoDB ${r.version}` };
   }
+  if (engine === 'mariadb') {
+    const releases = await mariadbReleases(signal);
+    const r = series === 'latest' ? releases[0] : releases.find((x) => x.series === series);
+    if (!r) {
+      if (ARCH !== 'x86_64') throw new Error('MariaDB ne publie ses archives Linux que pour les PC (x86-64)');
+      throw new Error(series === 'latest' ? 'aucune version LTS de MariaDB trouvée' : `MariaDB ${series} n’est plus proposée (versions LTS : ${releases.map((x) => x.series).join(', ') || 'aucune'})`);
+    }
+    return { ...r, label: `MariaDB ${r.version}` };
+  }
   const list = await mysqlSeries(signal);
-  const s = series === 'latest' ? list[0]?.series : series;
-  if (!s) throw new Error('aucune version LTS de MySQL trouvée');
-  const page = await fetchText(`${api().mysql}?version=${encodeURIComponent(s)}&os=2`, signal);
-  // archives « Linux - Generic » : la version minimale (sans débogage) si elle existe pour ce processeur
-  const files = [...page.matchAll(/\((mysql-([\d.]+)-linux-glibc([\d.]+)-(x86_64|aarch64)(-minimal)?\.tar\.xz)\)[\s\S]{0,400}?class="md5">([0-9a-f]{32})</g)].map((m) => ({
-    file: m[1],
-    version: m[2],
-    glibc: m[3],
-    arch: m[4],
-    minimal: Boolean(m[5]),
-    md5: m[6],
-  }));
-  const usable = files.filter((f) => f.arch === ARCH && (!glibc() || versionCmp(glibc(), f.glibc) >= 0));
-  const pick = usable.find((f) => f.minimal) || usable[0];
-  if (!pick) throw new Error(`pas de MySQL ${s} pour ce système (processeur ${ARCH}${glibc() ? `, glibc ${glibc()}` : ''})`);
-  return { series: s, version: pick.version, url: `${api().mysqlGet}/MySQL-${s}/${pick.file}`, md5: pick.md5, file: pick.file, label: `MySQL ${pick.version}` };
+  const r = series === 'latest' ? list[0] : list.find((x) => x.series === series);
+  if (!r) throw new Error(series === 'latest' ? 'aucune version LTS de MySQL trouvée' : `MySQL ${series} n’est plus proposé (versions LTS : ${list.map((x) => x.series).join(', ') || 'aucune'})`);
+  // première archive publiée pour ce processeur et ce système : son fichier .md5 existe sur le CDN
+  for (const file of mysqlArchiveNames(r.version)) {
+    const url = `${api().mysqlCdn}/MySQL-${r.series}/${file}`;
+    let text;
+    try {
+      text = await fetchText(`${url}.md5`, signal);
+    } catch (err) {
+      if (err.status === 404 || err.status === 403) continue;
+      throw err;
+    }
+    const m = /^([0-9a-f]{32})\s+\*?(\S+)/im.exec(text);
+    if (m && m[2] === file) return { series: r.series, version: r.version, url, md5: m[1].toLowerCase(), file, label: `MySQL ${r.version}` };
+  }
+  throw new Error(`pas d’archive de MySQL ${r.version} pour ce système (processeur ${ARCH}${glibc() ? `, glibc ${glibc()}` : ''})`);
 }
 
 // ---- Programme partagé (data/runtime/<moteur>-<version>) -----------------------------------------------------
 export const runtimeName = (engine, version) => `${engine}-${version}`;
-export const daemonName = (engine) => (engine === 'mongodb' ? 'mongod' : 'mysqld');
+export const daemonName = (engine) => ({ mongodb: 'mongod', mysql: 'mysqld', mariadb: 'mariadbd' })[engine];
 export const daemonBin = (runtimeDir, installed) => path.join(runtimeDir, installed.home, 'bin', daemonName(installed.engine));
+// client en ligne de commande, pour les requêtes du panel (MySQL, MariaDB)
+const clientName = (engine) => (engine === 'mariadb' ? 'mariadb' : 'mysql');
+export const clientBin = (runtimeDir, installed) => path.join(runtimeDir, installed.home, 'bin', clientName(installed.engine));
 export const libsDir = (runtimeDir) => path.join(runtimeDir, 'libs');
 // bibliothèques récupérées par le panel (libaio…) : avant celles du système
 export const dbEnv = (runtimeDir, extra = {}) => ({ ...baseEnv(), LD_LIBRARY_PATH: libsDir(runtimeDir), ...extra });
@@ -235,11 +310,14 @@ async function installServer(runtimeDir, engine, release, { log, signal, onSpawn
     const tmp = `${home}.tmp`;
     await rm(tmp, { recursive: true, force: true });
     await mkdir(tmp, { recursive: true });
-    // MongoDB : seulement mongod ; MySQL : sans la documentation, les en-têtes ni les versions de débogage
-    const args =
-      engine === 'mongodb'
-        ? ['-xzf', archive, '-C', tmp, '--strip-components=1', '--wildcards', '*/bin/mongod']
-        : ['-xJf', archive, '-C', tmp, '--strip-components=1', '--exclude=*/mysql-test*', '--exclude=*/docs', '--exclude=*/man', '--exclude=*/include', '--exclude=*/bin/mysqld-debug', '--exclude=*/lib/plugin/debug'];
+    // MongoDB : seulement mongod ; MySQL et MariaDB : sans la documentation, les en-têtes, les tests ni les versions de
+    // débogage (MariaDB : ni le moteur RocksDB, 250 Mo)
+    const skip = ['--exclude=*/docs', '--exclude=*/man', '--exclude=*/include'];
+    const args = {
+      mongodb: ['-xzf', archive, '-C', tmp, '--strip-components=1', '--wildcards', '*/bin/mongod'],
+      mysql: ['-xJf', archive, '-C', tmp, '--strip-components=1', '--exclude=*/mysql-test*', ...skip, '--exclude=*/bin/mysqld-debug', '--exclude=*/lib/plugin/debug'],
+      mariadb: ['-xzf', archive, '-C', tmp, '--strip-components=1', '--exclude=*/mariadb-test*', '--exclude=*/sql-bench', ...skip, '--exclude=*/lib/plugin/ha_rocksdb.so'],
+    }[engine];
     try {
       await runCommand('tar', args, { cwd: runtimeDir, env: baseEnv(), log, label: 'Extraction', timeout: 20 * 60_000, onSpawn });
       if (!existsSync(path.join(tmp, 'bin', daemonName(engine)))) throw new Error(`archive inattendue (${daemonName(engine)} absent)`);
@@ -250,7 +328,7 @@ async function installServer(runtimeDir, engine, release, { log, signal, onSpawn
       await rm(tmp, { recursive: true, force: true });
     }
   }
-  const bins = [bin, ...(engine === 'mysql' ? [path.join(home, 'bin', 'mysql')] : [])];
+  const bins = [bin, ...(isSqlDb(engine) ? [path.join(home, 'bin', clientName(engine))] : [])];
   await ensureLibs(runtimeDir, bins, { log, onSpawn });
   return { engine, series: release.series, version: release.version, home: name };
 }
@@ -263,7 +341,7 @@ const LIB_PACKAGES = {
   'libtinfo.so.6': [['libtinfo6', 'libtinfo.so.6']],
   'libncurses.so.6': [['libncurses6', 'libncurses.so.6']],
 };
-const LIB_HINTS = { 'libcurl.so.4': 'libcurl4', 'libssl.so.3': 'libssl3', 'libcrypto.so.3': 'libssl3', 'libssl.so.1.1': 'libssl1.1', 'libcrypto.so.1.1': 'libssl1.1' };
+const LIB_HINTS = { 'libsystemd.so.0': 'libsystemd0', 'libcurl.so.4': 'libcurl4', 'libssl.so.3': 'libssl3', 'libcrypto.so.3': 'libssl3', 'libssl.so.1.1': 'libssl1.1', 'libcrypto.so.1.1': 'libssl1.1' };
 
 export async function missingLibs(bin, env) {
   try {
@@ -334,33 +412,34 @@ export async function pruneRuntimes(runtimeDir, used) {
     return;
   }
   for (const name of entries) {
-    if (/^(mongodb|mysql)-\d[\d.]*$/.test(name) && !used.has(name)) await rm(path.join(runtimeDir, name), { recursive: true, force: true }).catch(() => {});
+    if (/^(mongodb|mysql|mariadb)-\d[\d.]*$/.test(name) && !used.has(name)) await rm(path.join(runtimeDir, name), { recursive: true, force: true }).catch(() => {});
   }
 }
 
-// ---- MySQL : dossier de données, réglages, comptes ----------------------------------------------------------
+// ---- MySQL et MariaDB : dossier de données, réglages, comptes --------------------------------------------------
 const MYSQL_PRIVS = 'SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER';
 const sqlString = (s) => `'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 const asRoot = () => (process.getuid?.() === 0 ? ['--user=root'] : []);
 
 export const mysqlReady = (dataDir) => existsSync(path.join(dataDir, 'mysql.ibd')) || existsSync(path.join(dataDir, 'mysql'));
 
-// Création du dossier de données (une fois) : root sans mot de passe, fixé au premier démarrage (fichier d'initialisation)
+// Création du dossier de données (une fois) : root sans mot de passe, fixé au premier démarrage (fichier d'initialisation).
+// MySQL : mysqld --initialize-insecure ; MariaDB : son script mariadb-install-db (sans base « test »).
 export async function initMysql(runtimeDir, installed, dataDir, { log, onSpawn } = {}) {
   if (mysqlReady(dataDir)) return false;
-  if (existsSync(dataDir) && readdirSync(dataDir).length) throw new Error(`le dossier ${DATA_DIR} de la base n’est pas vide mais ne contient pas de base MySQL : videz-le (onglet Fichiers) puis redéployez`);
+  const label = DB_LABELS[installed.engine];
+  if (existsSync(dataDir) && readdirSync(dataDir).length) throw new Error(`le dossier ${DATA_DIR} de la base n’est pas vide mais ne contient pas de base ${label} : videz-le (onglet Fichiers) puis redéployez`);
   await mkdir(dataDir, { recursive: true });
-  log?.system('Création des fichiers de la base MySQL…');
+  log?.system(`Création des fichiers de la base ${label}…`);
   const home = path.join(runtimeDir, installed.home);
-  await runCommand(daemonBin(runtimeDir, installed), ['--no-defaults', '--initialize-insecure', `--basedir=${home}`, `--datadir=${dataDir}`, ...asRoot()], {
-    cwd: path.dirname(dataDir),
-    env: dbEnv(runtimeDir),
-    log,
-    label: 'Initialisation de MySQL',
-    timeout: 10 * 60_000,
-    onSpawn,
-    transform: formatMysqlLog,
-  });
+  const opts = { cwd: path.dirname(dataDir), env: dbEnv(runtimeDir), log, label: `Initialisation de ${label}`, timeout: 10 * 60_000, onSpawn };
+  if (installed.engine === 'mariadb') {
+    const args = ['--no-defaults', `--basedir=${home}`, `--datadir=${dataDir}`, '--auth-root-authentication-method=normal', '--skip-test-db', '--skip-name-resolve', ...asRoot()];
+    // le script raconte la suite (mot de passe de root, démarrage à la main…) : seules ses erreurs sont gardées
+    await runCommand(path.join(home, 'scripts', 'mariadb-install-db'), args, { ...opts, transform: (l) => (/\b(error|fatal|cannot|can't|couldn't|failed)\b/i.test(l) ? formatMariadbLog(l) : null) });
+  } else {
+    await runCommand(daemonBin(runtimeDir, installed), ['--no-defaults', '--initialize-insecure', `--basedir=${home}`, `--datadir=${dataDir}`, ...asRoot()], { ...opts, transform: formatMysqlLog });
+  }
   return true;
 }
 
@@ -375,6 +454,33 @@ export function formatMysqlLog(line) {
   if (MYSQL_HIDDEN.has(code)) return null;
   const msg = text.replace(/\/\S*\/bin\/mysqld\b/g, 'mysqld');
   return level === 'Warning' ? `⚠ ${msg}` : level === 'ERROR' ? `✖ ${msg}` : msg;
+}
+
+// Journaux de mariadbd : sans l'horodatage ni le numéro de fil ; des notes (très nombreuses : InnoDB…), seules les
+// étapes utiles sont gardées ; avertissements attendus tus (limite de fichiers ouverts du système ; au premier démarrage,
+// comptes root « nom de la machine » de l'installation, supprimés juste après par le fichier d'initialisation)
+const MARIADB_STEPS = [
+  [/^Starting MariaDB (\d+(?:\.\d+)*)/, (m) => `Démarrage de MariaDB ${m[1]}`],
+  [/: ready for connections\.$/, () => 'Prêt : en attente de connexions'],
+  [/\bNormal shutdown$/, () => 'Signal d’arrêt reçu'],
+  [/: Shutdown complete$/, () => 'Arrêt terminé'],
+];
+const MARIADB_HIDDEN = [/^Could not increase number of max_open_files/, /^Changed limits: /, /^'(user|proxies_priv)' entry '[^']*root@[^']*' ignored in --skip-name-resolve mode\.$/];
+export function formatMariadbLog(line) {
+  if (/^Version: '[^']*'\s+socket: /.test(line)) return null; // redit « prêt » avec le chemin du socket
+  const m = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \d+ \[(Note|Warning|ERROR)\] (.*)$/.exec(line);
+  if (!m) return line;
+  const [, level, text] = m;
+  const msg = text.replace(/\/\S*\/bin\/mariadbd\b/g, 'mariadbd');
+  if (level === 'Note') {
+    for (const [re, out] of MARIADB_STEPS) {
+      const hit = re.exec(msg);
+      if (hit) return out(hit);
+    }
+    return null;
+  }
+  if (MARIADB_HIDDEN.some((re) => re.test(msg))) return null;
+  return level === 'Warning' ? `⚠ ${msg}` : `✖ ${msg}`;
 }
 
 // Exécuté à chaque démarrage (--init-file) : le panel garde la main sur root et sur le mot de passe d'admin. admin a
@@ -392,7 +498,27 @@ export function mysqlInitSql({ rootPassword, adminPassword, adminUser = DB_ADMIN
   ].join('\n');
 }
 
-const MY_CNF = `# Réglages de MySQL pour cette base, lus au démarrage (modifiables).
+// MariaDB : pas de « partial revokes ». admin reçoit tous les droits sur les bases par le motif « % », et une ligne au
+// nom exact pour mysql et sys (presque aucun droit) : MariaDB retient la ligne la plus précise, pas la somme des deux.
+// Les comptes root sans mot de passe créés par l'installation (127.0.0.1, ::1, nom de la machine) sont supprimés.
+export function mariadbInitSql({ rootPassword, adminPassword, adminUser = DB_ADMIN_USER }) {
+  const admin = `${sqlString(adminUser)}@'%'`;
+  return [
+    `ALTER USER 'root'@'localhost' IDENTIFIED BY ${sqlString(rootPassword)};`,
+    "BEGIN NOT ATOMIC FOR u IN (SELECT user, host FROM mysql.global_priv WHERE (user = 'root' AND host <> 'localhost') OR user = '') DO EXECUTE IMMEDIATE CONCAT('DROP USER ', QUOTE(u.user), '@', QUOTE(u.host)); END FOR; END;",
+    `CREATE USER IF NOT EXISTS ${admin} IDENTIFIED BY ${sqlString(adminPassword)};`,
+    `ALTER USER ${admin} IDENTIFIED BY ${sqlString(adminPassword)};`,
+    `REVOKE ALL PRIVILEGES, GRANT OPTION FROM ${admin};`,
+    `GRANT ALL PRIVILEGES ON \`%\`.* TO ${admin};`,
+    `GRANT SHOW VIEW ON \`mysql\`.* TO ${admin};`,
+    `GRANT SHOW VIEW ON \`sys\`.* TO ${admin};`,
+    '',
+  ].join('\n');
+}
+
+export const sqlInitText = (engine, opts) => (engine === 'mariadb' ? mariadbInitSql(opts) : mysqlInitSql(opts));
+
+const myCnf = (label) => `# Réglages de ${label} pour cette base, lus au démarrage (modifiables).
 # Le port, l'adresse d'écoute, les dossiers et la mémoire cache sont réglés par le panel (onglet Paramètres)
 # et passent avant ce fichier.
 [mysqld]
@@ -400,9 +526,9 @@ character-set-server = utf8mb4
 max_connections = 200
 `;
 
-export async function writeMyCnf(dir) {
+export async function writeMyCnf(dir, engine = 'mysql') {
   const file = path.join(dir, 'my.cnf');
-  if (!existsSync(file)) await writeFile(file, MY_CNF);
+  if (!existsSync(file)) await writeFile(file, myCnf(DB_LABELS[engine]));
   return file;
 }
 
@@ -417,7 +543,7 @@ export function hasIpv6Loopback() {
   });
 }
 
-// Socket local de MySQL : chemin limité à ~107 caractères
+// Socket local de MySQL / MariaDB : chemin limité à ~107 caractères
 export function mysqlSocket(privDir, id) {
   const p = path.join(privDir, 'mysqld.sock');
   return p.length < 100 ? p : path.join(os.tmpdir(), `astrapanel-${id}.sock`);
@@ -437,8 +563,8 @@ export function mysqlLaunch({ runtimeDir, installed, dir, privDir, socket, port,
       `--socket=${socket}`,
       `--pid-file=${path.join(privDir, 'mysqld.pid')}`,
       `--init-file=${path.join(privDir, 'init.sql')}`,
-      '--mysqlx=OFF',
-      '--partial-revokes=ON',
+      // MySQL seulement : protocole X (port 33060) coupé ; retraits de droits sur mysql.* et sys.* (compte admin)
+      ...(installed.engine === 'mariadb' ? [] : ['--mysqlx=OFF', '--partial-revokes=ON']),
       '--skip-name-resolve=ON',
       `--secure-file-priv=${path.join(privDir, 'fichiers')}`,
       `--innodb-buffer-pool-size=${db.cacheMb}M`,
@@ -448,30 +574,33 @@ export function mysqlLaunch({ runtimeDir, installed, dir, privDir, socket, port,
   };
 }
 
-// Requête SQL en root par le socket local (client mysql fourni avec le serveur) : lignes de colonnes
+// Requête SQL en root par le socket local (client mysql / mariadb fourni avec le serveur) : lignes de colonnes
 export async function mysqlQuery({ runtimeDir, installed, privDir, socket, rootPassword, sql }) {
   const cnf = path.join(privDir, 'client.cnf');
   await writeFile(cnf, `[client]\nuser=root\npassword="${rootPassword}"\nsocket=${socket}\n`, { mode: 0o600 });
   try {
-    const bin = path.join(runtimeDir, installed.home, 'bin', 'mysql');
-    const { stdout } = await execFileAsync(bin, [`--defaults-file=${cnf}`, '--batch', '--skip-column-names', '--raw', '-e', sql], { env: dbEnv(runtimeDir), timeout: 20_000 });
+    const { stdout } = await execFileAsync(clientBin(runtimeDir, installed), [`--defaults-file=${cnf}`, '--batch', '--skip-column-names', '--raw', '-e', sql], { env: dbEnv(runtimeDir), timeout: 20_000 });
     return stdout.split('\n').filter(Boolean).map((l) => l.split('\t'));
   } catch (err) {
-    const msg = String(err.stderr || err.message).replace(/^mysql: \[Warning\].*\n?/gm, '').trim();
-    throw new Error(msg.replace(/^ERROR \d+ \([^)]*\)( at line \d+)?: /, '') || 'MySQL ne répond pas');
+    // le client de MariaDB répète la requête fautive avant l'erreur : seule la ligne « ERROR … » compte
+    const text = String(err.stderr || err.message).replace(/^(mysql|mariadb): \[Warning\].*\n?/gm, '').trim();
+    const msg = text.split('\n').findLast((l) => /^ERROR \d+/.test(l)) || text;
+    throw new Error(msg.replace(/^ERROR \d+ \([^)]*\)( at line \d+)?: /, '') || `${DB_LABELS[installed.engine] || 'MySQL'} ne répond pas`);
   } finally {
     await rm(cnf, { force: true });
   }
 }
 
 export async function mysqlDatabases(opts) {
-  const sql = `SET SESSION information_schema_stats_expiry = 0; SELECT s.schema_name, COALESCE(SUM(t.data_length + t.index_length), 0) FROM information_schema.schemata s LEFT JOIN information_schema.tables t ON t.table_schema = s.schema_name GROUP BY s.schema_name ORDER BY s.schema_name`;
-  return (await mysqlQuery({ ...opts, sql })).filter(([name]) => !SYSTEM_SCHEMAS.mysql.includes(name)).map(([name, size]) => ({ name, size: Number(size) || 0 }));
+  // MySQL garde la taille des tables en cache (24 h par défaut) : relue ici ; MariaDB n'a pas ce réglage
+  const fresh = opts.installed.engine === 'mariadb' ? '' : 'SET SESSION information_schema_stats_expiry = 0; ';
+  const sql = `${fresh}SELECT s.schema_name, COALESCE(SUM(t.data_length + t.index_length), 0) FROM information_schema.schemata s LEFT JOIN information_schema.tables t ON t.table_schema = s.schema_name GROUP BY s.schema_name ORDER BY s.schema_name`;
+  return (await mysqlQuery({ ...opts, sql })).filter(([name]) => !SQL_SCHEMAS.includes(name)).map(([name, size]) => ({ name, size: Number(size) || 0 }));
 }
 
 export const DB_NAME_RE = /^[A-Za-z0-9_]{1,64}$/;
 export async function mysqlCreateDatabase(opts, name) {
-  if (!DB_NAME_RE.test(name) || SYSTEM_SCHEMAS.mysql.includes(name.toLowerCase())) throw new HttpError(400, 'Nom de base invalide : lettres, chiffres et _ (64 caractères au plus)');
+  if (!DB_NAME_RE.test(name) || SQL_SCHEMAS.includes(name.toLowerCase())) throw new HttpError(400, 'Nom de base invalide : lettres, chiffres et _ (64 caractères au plus)');
   await mysqlQuery({ ...opts, sql: `CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4` });
 }
 

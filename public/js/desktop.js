@@ -5,7 +5,7 @@
 import { api } from './api.js';
 import { isAdmin, refreshApps, sortedApps, state } from './state.js';
 import { THEMES, applyAppearance, effectiveTheme } from './theme.js';
-import { $, TYPE_INFO, avatar, copyText, domainUrl, html, icon, openContextMenu, roleLabel, setHTML, statusOf, toast } from './ui.js';
+import { $, TYPE_INFO, avatar, copyText, domainUrl, html, icon, isDatabase, openContextMenu, roleLabel, setHTML, statusOf, toast } from './ui.js';
 import { currentPath, navigate, refreshRoute } from './router.js';
 
 const APP_TABS = {
@@ -589,7 +589,7 @@ function appMenu(app) {
     await refreshApps();
   };
   const game = app.type === 'minecraft' || app.type === 'fivem';
-  const db = app.type === 'mongodb' || app.type === 'mysql';
+  const db = isDatabase(app.type);
   const domain = app.domains?.[0];
   // FiveM : pas d'enregistrement SRV, le port s'ajoute s'il n'est pas le port habituel
   const address = app.type === 'fivem' && domain && app.port !== 30120 ? `${domain}:${app.port}` : domain;

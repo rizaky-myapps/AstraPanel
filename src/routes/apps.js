@@ -151,12 +151,12 @@ export function appRoutes(router, { apps, appMetrics, config, store, ports, tunn
 
   // FiveM : disponible sur cette machine ? (FXServer n'existe que pour x86-64)
   router.get('/api/fivem', () => ({ supported: fivemSupported(), arch: process.arch, modes: FIVEM_MODES, builds: FIVEM_BUILDS }));
-  // Bases de données : versions proposées pour cette machine (MongoDB : par série ; MySQL : séries LTS)
+  // Bases de données : versions proposées pour cette machine (MongoDB : par série ; MySQL, MariaDB : séries LTS)
   router.get('/api/databases/versions', async (ctx) => {
     const engine = q(ctx, 'engine');
     return { engine, label: DB_LABELS[engine], series: await listSeries(engine), memory: Math.floor(os.totalmem() / 1048576) };
   });
-  // Onglet Connexion d'une base : identifiants, bases existantes ; création d'une base MySQL ; nouveau mot de passe
+  // Onglet Connexion d'une base : identifiants, bases existantes ; création d'une base (MySQL, MariaDB) ; nouveau mot de passe
   router.get('/api/apps/:id/database', (ctx) => apps.databaseInfo(ctx.params.id));
   router.post('/api/apps/:id/database/databases', async (ctx) => apps.createDatabase(ctx.params.id, (await ctx.json()).name));
   router.post('/api/apps/:id/database/password', (ctx) => apps.newDatabasePassword(ctx.params.id));
