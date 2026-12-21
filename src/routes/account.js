@@ -18,6 +18,8 @@ export const avatarPath = (dataDir, userId) => path.join(dataDir, 'avatars', use
 
 export const THEMES = ['auto', 'light', 'dark'];
 export const ACCENTS = ['solaire', 'ocean', 'aurore', 'nebuleuse', 'framboise', 'crepuscule', 'lagon', 'foret', 'lave', 'glacier', 'graphite', 'custom'];
+// fond du panel : uni, ou animé (les vagues de l'écran de connexion)
+export const WALLPAPERS = ['plain', 'waves'];
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const APP_ORDER_MAX = 1000;
 
@@ -54,6 +56,11 @@ export function accountRoutes(router, { auth, store, apps, audit, config }) {
     if ('accent' in body) {
       if (!ACCENTS.includes(body.accent)) throw new HttpError(400, 'Couleur inconnue');
       prefs.accent = body.accent;
+    }
+    if ('wallpaper' in body) {
+      if (!WALLPAPERS.includes(body.wallpaper)) throw new HttpError(400, 'Fond inconnu');
+      if (body.wallpaper === 'plain') delete prefs.wallpaper;
+      else prefs.wallpaper = body.wallpaper;
     }
     // thème personnalisé : dégradé de deux couleurs (#rrggbb), gardé même quand une autre couleur est choisie
     if ('custom' in body) {

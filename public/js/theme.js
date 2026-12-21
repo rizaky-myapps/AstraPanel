@@ -1,6 +1,7 @@
-// Apparence du panel : thème (automatique, clair, sombre) et couleur d'accent (prédéfinie, ou dégradé personnalisé).
-// Le choix est enregistré avec le compte ; une copie locale l'applique dès le chargement (écran de connexion compris),
-// sans attendre le serveur.
+// Apparence du panel : thème (automatique, clair, sombre), couleur d'accent (prédéfinie, ou dégradé personnalisé) et fond
+// (uni, ou animé : les vagues de l'écran de connexion). Le choix est enregistré avec le compte ; une copie locale
+// l'applique dès le chargement (écran de connexion compris), sans attendre le serveur.
+import { startWaves } from './waves.js';
 
 export const ACCENTS = [
   { id: 'solaire', label: 'Solaire' },
@@ -61,7 +62,7 @@ export const THEMES = [
 ];
 const KEY = 'astra.appearance';
 const systemLight = window.matchMedia('(prefers-color-scheme: light)');
-let current = { theme: 'auto', accent: 'solaire', custom: DEFAULT_CUSTOM };
+let current = { theme: 'auto', accent: 'solaire', custom: DEFAULT_CUSTOM, wallpaper: 'plain' };
 
 // Thème réellement affiché (« auto » suit le système)
 export const effectiveTheme = () => (current.theme === 'auto' ? (systemLight.matches ? 'light' : 'dark') : current.theme);
@@ -96,7 +97,8 @@ function setAppearance(prefs = {}) {
   const theme = THEMES.some((t) => t.id === prefs.theme) ? prefs.theme : 'auto';
   const accent = ACCENTS.some((a) => a.id === prefs.accent) ? prefs.accent : 'solaire';
   const custom = validCustom(prefs.custom) || DEFAULT_CUSTOM;
-  current = { theme, accent, custom };
+  const wallpaper = prefs.wallpaper === 'waves' ? 'waves' : 'plain';
+  current = { theme, accent, custom, wallpaper };
   const root = document.documentElement;
   if (theme === 'auto') delete root.dataset.theme;
   else root.dataset.theme = theme;
@@ -117,7 +119,27 @@ function setAppearance(prefs = {}) {
     // stockage indisponible : le choix du compte s'appliquera après la connexion
   }
   syncThemeColor();
+  syncWallpaper();
   window.dispatchEvent(new Event('astra:theme'));
+}
+
+// Fond animé derrière le panel (pas sur l'écran de connexion, qui a déjà ses vagues) : un canevas fixe sous tout le
+// reste, retiré quand le compte repasse au fond uni ou se déconnecte. À appeler aussi à l'ouverture et à la fermeture
+// de la session.
+let wall = null;
+export function syncWallpaper() {
+  const wanted = current.wallpaper === 'waves' && document.body?.classList.contains('os');
+  if (wanted && !wall) {
+    const canvas = document.createElement('canvas');
+    canvas.className = 'wall-waves';
+    canvas.setAttribute('aria-hidden', 'true');
+    document.body.prepend(canvas);
+    wall = { canvas, stop: startWaves(canvas, { fps: 30, strength: 0.75 }) };
+  } else if (!wanted && wall) {
+    wall.stop();
+    wall.canvas.remove();
+    wall = null;
+  }
 }
 
 // Au chargement de la page : dernier choix connu sur cet appareil

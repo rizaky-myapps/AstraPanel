@@ -4,7 +4,7 @@ import { openOverlay, stepsAt } from '../overlay.js';
 import { $, formatBytes, html, icon, pageHero, routingWarnings, setHTML, tip, toast, toggle } from '../ui.js';
 import { fillVersions, limitPortField, mcFieldsHTML, readMcFields } from '../minecraft-ui.js';
 import { fivemFieldsHTML, fivemInfo, readFivemFields } from '../fivem-ui.js';
-import { domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
+import { commitPendingDomains, domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
 import { navigate } from '../router.js';
 
 const TYPES = [
@@ -189,8 +189,8 @@ export function renderNewApp(view) {
                       <label for="mc-port">Port ${tip('Port du jeu (TCP et UDP ; 30120 : port habituel de FiveM). Pour jouer depuis Internet, il doit être ouvert dans votre box : Paramètres → Gestion de PORT peut s’en charger.')}</label>
                       <input id="mc-port" type="number" name="port" value="${f.port}" placeholder="Automatique (30120)" min="1024" max="65535" />
                     </div>
-                    <div class="field full">
-                      <label>Nom de domaine ${domainNote()} ${tip('Adresse que les joueurs tapent dans FiveM (F8 → connect), par exemple rp.mondomaine.fr : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box.')}</label>
+                    <div class="field domain-field">
+                      <label>Nom de domaine ${domainNote()} ${tip('Adresse que les joueurs tapent dans FiveM (F8 → connect), par exemple rp.mondomaine.fr : un sous-domaine et le domaine. Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box.')}</label>
                       ${domainPickerHTML(f.domains, { placeholder: 'rp', max: 1, kind: 'dns' })}
                     </div>
                     <div class="full new-app-toggles">
@@ -259,8 +259,8 @@ export function renderNewApp(view) {
                       <label for="mc-port">Port ${tip('Les joueurs se connectent avec l’adresse de la machine et ce port (25565 : port habituel de Minecraft, qu’on n’a pas besoin de taper). Pour jouer depuis Internet, ce port doit être ouvert dans votre box : Paramètres → Gestion de PORT peut s’en charger.')}</label>
                       <input id="mc-port" type="number" name="port" value="${f.port}" placeholder="Automatique (25565)" min="1024" max="65535" />
                     </div>
-                    <div class="field full">
-                      <label>Nom de domaine ${domainNote()} ${tip('Adresse que les joueurs tapent dans Minecraft, par exemple mc.mondomaine.fr : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box, tenu à jour si elle change (Paramètres → Tunnel Cloudflare, mode « Géré depuis le panel »). Le port du serveur doit aussi être ouvert dans votre box (Paramètres → Gestion de PORT).')}</label>
+                    <div class="field domain-field">
+                      <label>Nom de domaine ${domainNote()} ${tip('Adresse que les joueurs tapent dans Minecraft, par exemple mc.mondomaine.fr : un sous-domaine et le domaine (« + » en ajoute d’autres). Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box, tenu à jour si elle change (Paramètres → Tunnel Cloudflare, mode « Géré depuis le panel »). Le port du serveur doit aussi être ouvert dans votre box (Paramètres → Gestion de PORT).')}</label>
                       ${domainPickerHTML(f.domains, { placeholder: 'mc', kind: 'dns' })}
                     </div>
                     <div class="full new-app-toggles">
@@ -301,8 +301,8 @@ export function renderNewApp(view) {
                       <label>Port ${tip(html`Votre code doit écouter sur <code>process.env.PORT</code>. Laissez vide : le panel en choisit un libre.`)}</label>
                       <input type="number" name="port" value="${f.port}" placeholder="Automatique" min="1024" max="65535" />
                     </div>
-                    <div class="field full">
-                      <label>Nom(s) de domaine ${domainNote()} ${tip('Publiés en HTTPS par le tunnel Cloudflare (Paramètres → Tunnel Cloudflare) : un sous-domaine, le domaine, puis « + ». Ajoutez-en autant que nécessaire.')}</label>
+                    <div class="field domain-field">
+                      <label>Nom(s) de domaine ${domainNote()} ${tip('Publiés en HTTPS par le tunnel Cloudflare (Paramètres → Tunnel Cloudflare) : un sous-domaine et le domaine. « + » sert à en mettre plusieurs ; celui qui reste dans le champ est ajouté à la création.')}</label>
                       ${domainPickerHTML(f.domains, { placeholder: 'www' })}
                     </div>`
                 : ''}
@@ -479,6 +479,8 @@ export function renderNewApp(view) {
       $('#na-name', form).focus();
       return;
     }
+    // domaine tapé sans « + » : ajouté maintenant (refusé : l'erreur s'affiche sous le champ)
+    if (!commitPendingDomains(form)) return;
 
     const isMc = f.type === 'game' && f.game === 'minecraft';
     const isFx = f.type === 'game' && f.game === 'fivem';

@@ -1,4 +1,5 @@
-// Vagues de l'écran de connexion : plusieurs couches de houle dessinées sur un canevas.
+// Vagues de l'écran de connexion (et du fond animé du panel, s'il est choisi) : plusieurs couches de houle dessinées
+// sur un canevas.
 // Chaque couche additionne trois ondulations (houle longue, vague moyenne, clapot) qui avancent à des vitesses
 // différentes ; les couches du fond sont plus hautes, plus calmes et plus pâles, celles de devant plus amples.
 // Les couleurs suivent le thème (couleur d'accent, clair ou sombre). Mouvement réduit : une image fixe.
@@ -17,7 +18,9 @@ const rgba = (c, a) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`;
 // assombrit (thème sombre) ou éclaircit (thème clair) une couleur
 const shade = (c, t, light) => c.map((v) => Math.round(light ? v + (255 - v) * t : v * (1 - t)));
 
-export function startWaves(canvas) {
+// fps : images par seconde au plus ; strength : intensité des couleurs (le fond animé du panel est un peu plus discret
+// que l'écran de connexion : les fenêtres en verre passent par-dessus)
+export function startWaves(canvas, { fps = 60, strength = 1 } = {}) {
   const ctx = canvas.getContext('2d');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let colors = themeColors();
@@ -61,7 +64,7 @@ export function startWaves(canvas) {
       const color = mix(colors.b, colors.a, d);
       const top = base - amp * 1.5;
       const grad = ctx.createLinearGradient(0, top, 0, h);
-      const alpha = colors.light ? 0.16 + 0.22 * d : 0.18 + 0.34 * d;
+      const alpha = (colors.light ? 0.16 + 0.22 * d : 0.18 + 0.34 * d) * strength;
       grad.addColorStop(0, rgba(color, alpha));
       grad.addColorStop(0.45, rgba(shade(color, 0.35, colors.light), alpha * 0.9));
       grad.addColorStop(1, rgba(shade(color, 0.7, colors.light), alpha * 0.85));
@@ -81,7 +84,7 @@ export function startWaves(canvas) {
         else ctx.lineTo(x, y(x));
       }
       const crest = ctx.createLinearGradient(0, 0, w, 0);
-      const shine = colors.light ? 0.5 + 0.3 * d : 0.08 + 0.16 * d;
+      const shine = (colors.light ? 0.5 + 0.3 * d : 0.08 + 0.16 * d) * strength;
       crest.addColorStop(0, `rgba(255, 255, 255, ${shine * 0.4})`);
       crest.addColorStop(0.5, `rgba(255, 255, 255, ${shine})`);
       crest.addColorStop(1, `rgba(255, 255, 255, ${shine * 0.4})`);
@@ -91,9 +94,14 @@ export function startWaves(canvas) {
     }
   };
 
+  const gap = 1000 / fps - 2;
+  let last = -Infinity;
   const loop = (now) => {
     if (!canvas.isConnected) return; // écran de connexion quitté
-    draw(now);
+    if (now - last >= gap) {
+      last = now;
+      draw(now);
+    }
     frame = requestAnimationFrame(loop);
   };
 

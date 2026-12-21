@@ -29,7 +29,7 @@ import {
 } from '../ui.js';
 import { renderAnsi } from '../ansi.js';
 import { Terminal } from '../terminal.js';
-import { domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
+import { commitPendingDomains, domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
 import { refreshRoute } from '../router.js';
 
 // Onglets des paramètres (administrateurs), dans cet ordre. « Mon compte » n'est pas dans la barre :
@@ -237,10 +237,13 @@ async function accountTab(el, page) {
         </section>
 
         <section class="card" id="appearance-card">
-          <div class="card-header"><h2>${icon('palette')} Apparence ${tip('Le thème et la couleur du panel pour votre compte, sur tous vos appareils. « Automatique » suit le réglage clair ou sombre de l’appareil.')}</h2></div>
+          <div class="card-header"><h2>${icon('palette')} Apparence ${tip('Le thème, la couleur et le fond du panel pour votre compte, sur tous vos appareils. « Automatique » suit le réglage clair ou sombre de l’appareil.')}</h2></div>
           <div class="card-body account-appearance">
-            <div class="segmented theme-choice" role="group" aria-label="Thème">
-              ${THEMES.map((t) => html`<button type="button" data-theme-choice="${t.id}" aria-pressed="${t.id === u.prefs.theme}">${icon(t.icon)} ${t.label}</button>`)}
+            <div class="appearance-top">
+              <div class="segmented theme-choice" role="group" aria-label="Thème">
+                ${THEMES.map((t) => html`<button type="button" data-theme-choice="${t.id}" aria-pressed="${t.id === u.prefs.theme}">${icon(t.icon)} ${t.label}</button>`)}
+              </div>
+              <label class="check wallpaper-choice">${toggle('wallpaper', u.prefs.wallpaper === 'waves', { id: 'wallpaper-toggle' })}<span>Fond animé ${tip('Des vagues qui ondulent derrière le panel, comme sur l’écran de connexion, aux couleurs choisies ci-dessous. Désactivé : un fond uni, sans couleur. Si l’appareil demande de réduire les animations, les vagues restent immobiles.')}</span></label>
             </div>
             <div class="swatches" role="group" aria-label="Couleur d’accent">
               ${ACCENTS.map((a) => html`<button type="button" class="swatch swatch-${a.id}" data-accent-choice="${a.id}" aria-pressed="${a.id === u.prefs.accent}" title="${a.label}"><span class="swatch-dot">${icon(a.id === 'custom' ? 'palette' : 'check')}</span>${a.label}</button>`)}
@@ -438,6 +441,24 @@ async function accountTab(el, page) {
     customTimer = setTimeout(() => {
       api.patch('/account/preferences', { accent: 'custom', custom }).catch((err) => toast(err.message, 'err'));
     }, 400);
+  });
+  // fond animé : appliqué tout de suite, enregistré avec le compte (remis comme avant si l'enregistrement échoue)
+  $('#wallpaper-toggle', root).addEventListener('change', async (e) => {
+    const input = e.target;
+    const wallpaper = input.checked ? 'waves' : 'plain';
+    const before = { ...state.user.prefs };
+    applyAppearance({ ...before, wallpaper }, { animate: false });
+    try {
+      input.disabled = true;
+      const { user } = await api.patch('/account/preferences', { wallpaper });
+      state.user = { ...state.user, ...user };
+    } catch (err) {
+      applyAppearance(before, { animate: false });
+      input.checked = before.wallpaper === 'waves';
+      toast(err.message, 'err');
+    } finally {
+      input.disabled = false;
+    }
   });
   $('#appearance-card', root).addEventListener('click', async (e) => {
     const button = e.target.closest('[data-theme-choice], [data-accent-choice]');
@@ -1368,7 +1389,7 @@ function directDavHTML(d) {
   const [cCls, cLabel] = d.issuing ? CERT.pending : CERT[d.cert?.status] || ['', 'En attente'];
   return html`<form id="dav-direct-form" class="dav-direct">
     <div class="form-grid">
-      <div class="field full">
+      <div class="field domain-field">
         <label>Accès direct (HTTPS) <span class="faint">(optionnel)</span> ${tip(html`Un domaine, par exemple <code>disque.mondomaine.fr</code> : le lecteur réseau passe alors sans Cloudflare, donc <b>sans la limite de 100 Mo par fichier</b>.<br />
           Chez vous : <code>https://local.disque.mondomaine.fr:port/dav/…</code>, un nom qui pointe directement sur la machine (son adresse sur le réseau local).<br />
           Depuis Internet : <code>https://disque.mondomaine.fr:port/dav/…</code>, comme le SFTP (domaine vers la box, port ouvert dans la box).<br />
@@ -1466,7 +1487,7 @@ async function generalTab(el, page) {
               <input id="sftp-port" type="number" name="port" value="${sftp.port}" min="${sftp.range ? sftp.range[0] : 1024}" max="${sftp.range ? sftp.range[1] : 65535}" />
             </div>
             <div class="field"><label for="sftp-host">Adresse sur le réseau local ${tip('Adresse de la machine pour le SFTP depuis votre réseau (maison, bureau). Vide : son adresse IP sur le réseau local.')}</label><input type="text" id="sftp-host" name="host" class="mono" value="${sftp.host}" placeholder="${sftp.lanIp || '192.168.1.20'}" spellcheck="false" /></div>
-            <div class="field full">
+            <div class="field domain-field">
               <label>Nom de domaine (Internet) <span class="faint">(optionnel)</span> ${tip('Pour se connecter de partout, pas seulement depuis votre réseau : par exemple sftp.mondomaine.fr. Comme pour un serveur de jeux, le domaine pointe sur l’adresse IP publique de votre box (« DNS uniquement », créé et tenu à jour par le panel si le tunnel Cloudflare est géré depuis le panel), et le port est ouvert dans la box (Paramètres → Gestion de PORT).')}</label>
               ${domainPickerHTML(sftp.domain, { placeholder: 'sftp', max: 1, kind: 'dns', forWhat: 'sftp' })}
             </div>
@@ -1555,6 +1576,7 @@ async function generalTab(el, page) {
     mountDomainPicker($('.domain-picker', davForm));
     davForm.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!commitPendingDomains(davForm)) return;
       withBusy($('[type=submit]', davForm), async () => {
         const result = await api.patch('/webdav', { domain: davForm.domains.value, port: Number(davForm.port.value) });
         if (routingWarnings(result)) toast(result.directStatus?.domain ? 'Accès direct enregistré : demande du certificat…' : 'Accès direct retiré');
@@ -1576,6 +1598,7 @@ async function generalTab(el, page) {
   mountDomainPicker($('#sftp-form .domain-picker', el));
   $('#sftp-form', el).addEventListener('submit', (e) => {
     e.preventDefault();
+    if (!commitPendingDomains(e.target)) return;
     withBusy($('[type=submit]', e.target), () =>
       saveSftp({ port: Number(e.target.port.value), host: e.target.host.value, domain: e.target.domains.value }, 'Réglages SFTP enregistrés'),
     );

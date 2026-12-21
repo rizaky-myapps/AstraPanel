@@ -219,9 +219,9 @@ panel se présente comme le **bureau d'un système d'exploitation** :
   créer une application, actualiser, changer de thème ou masquer le panneau latéral. Dans les champs de saisie, et
   avec **Maj + clic droit**, c'est le menu habituel du navigateur ;
 - le panel a un **thème sombre et un thème clair**, qui se remplacent en **fondu** : par défaut (et pour tout
-  nouveau compte) il est en **automatique** et suit le réglage de votre appareil. Le fond d'écran est un **dégradé
-  flouté** entre les deux couleurs de l'apparence choisie ; **Mon compte → Apparence** (menu du compte, en haut à droite) permet aussi de
-  choisir la couleur du panel et du fond d'écran (voir l'étape 14).
+  nouveau compte) il est en **automatique** et suit le réglage de votre appareil. Le fond d'écran est **uni** (sans
+  couleur) ; **Mon compte → Apparence** (menu du compte, en haut à droite) permet de choisir la couleur du panel et
+  d'activer un **fond animé** : les vagues de l'écran de connexion, derrière le panel (voir l'étape 14).
 
 Le **tableau de bord** (adresse `/home`) est le bureau lui-même, sans fenêtre : ses widgets sont posés sur le fond
 d'écran :
@@ -229,7 +229,8 @@ d'écran :
 - en haut, l'**horloge** et la **date**, en grand ;
 - quatre **jauges** en direct : processeur, mémoire, stockage (le **total de tous les disques** de la machine, et
   leur nombre ; la place libre au survol) et température (avec la vitesse du ventilateur quand la machine la fournit). Sous chacune, une **mini-courbe** montre les 30 dernières minutes (une barre pour le
-  stockage). Une jauge passe à l'orange puis au rouge quand la valeur devient élevée. Une sous-tension (alimentation
+  stockage). Chaque mesure garde sa couleur, quelle que soit celle du panel (processeur en bleu, mémoire en violet,
+  stockage en rose, température en vert) ; une jauge passe à l'orange puis au rouge quand la valeur devient élevée. Une sous-tension (alimentation
   insuffisante) ou un processeur bridé par la chaleur sont signalés par une notification (cloche de la barre du haut) ;
 - le bloc **Applications** : une carte par application, avec son état (en ligne, arrêtée, plantée…), son domaine ou
   son port, et sa charge **processeur** et **mémoire** en direct ; un clic l'ouvre. La carte **Nouvelle
@@ -419,6 +420,12 @@ Choisissez le type **Site statique** :
 Une page `404.html` à la racine du dossier servi est utilisée pour les pages introuvables. Les fichiers et dossiers
 cachés (`.git`, `.env`…) ne sont jamais servis.
 
+**Nom(s) de domaine** d'un site (à la création ou dans son onglet **Paramètres**) : tapez le sous-domaine (`www`),
+choisissez le domaine, puis créez (ou enregistrez) : le domaine tapé est pris en compte tout seul. Pour en mettre
+plusieurs (`www`, `api`, `blog`…), cliquez sur **+** après chacun (il se fait remarquer dès que le champ contient du
+texte) : chaque domaine devient une bulle, retirée par sa petite croix. La mise en ligne en HTTPS passe par le tunnel
+Cloudflare (étape 12).
+
 ## 9. Héberger un serveur de jeu (Minecraft, FiveM)
 
 AstraPanel héberge des **serveurs de jeu** : **Minecraft Java Edition** (Paper, Forge pour les mods, ou Vanilla) et
@@ -458,8 +465,10 @@ dans la console). Déposez ensuite les **mods** (`.jar`, les mêmes que ceux des
   peut le faire pour vous : voir [9.4](#94-ouvrir-les-ports-de-la-box-gestion-de-port). Sinon, créez la redirection
   dans l'interface de votre box (rubrique NAT / redirection de ports).
 - **Avec un nom de domaine** (par exemple `mc.mondomaine.fr`) : dans **Nom de domaine** (à la création ou dans
-  l'onglet **Paramètres** du serveur), tapez le **sous-domaine** (`mc`), choisissez le domaine dans le menu s'il y en a
-  plusieurs, puis **+** : le domaine devient une bulle (sa petite croix le retire). Pendant la saisie, le panel vérifie
+  l'onglet **Paramètres** du serveur), tapez le **sous-domaine** (`mc`) et choisissez le domaine dans le menu s'il y
+  en a plusieurs : à la création (ou en cliquant sur **Enregistrer**), le domaine tapé est ajouté tout seul. Le **+**,
+  mis en avant dès que le champ contient du texte, sert surtout à en mettre plusieurs : chaque domaine ajouté devient
+  une bulle (sa petite croix le retire). Pendant la saisie, le panel vérifie
   le nom : **Disponible**, **Déjà utilisé** par une autre application, le panel ou le SFTP (l'ajout est alors refusé),
   absent de votre compte Cloudflare, ou déjà présent dans le DNS de Cloudflare (il faudra le remplacer). Le tunnel Cloudflare ne transporte que le web, pas
   Minecraft : le panel crée donc chez Cloudflare un enregistrement `A` **« DNS uniquement »** (nuage gris) vers
@@ -706,7 +715,7 @@ puis le port, l'identifiant et votre mot de passe.
 réseau local** (vide : l'adresse IP de la machine).
 
 **SFTP depuis Internet** (quand on n'est pas sur le réseau de la machine) : dans **Nom de domaine (Internet)**, tapez
-un sous-domaine (`sftp`), choisissez le domaine, puis **+**. Le tunnel Cloudflare ne transporte pas le SFTP : comme
+un sous-domaine (`sftp`), choisissez le domaine, puis **Enregistrer**. Le tunnel Cloudflare ne transporte pas le SFTP : comme
 pour un serveur de jeux, le domaine pointe directement sur l'adresse IP publique de votre box (enregistrement `A`
 « DNS uniquement », créé et tenu à jour par le panel si le tunnel est **géré depuis le panel** ; sinon, la carte
 indique l'enregistrement à créer), et le port SFTP est ouvert dans la box par **Gestion de PORT** (ligne « SFTP du
@@ -919,8 +928,10 @@ d'arrivée et le nombre de vos applications :
   **Sombre**) et la couleur du panel (**Solaire**, orange et rose, par défaut ; **Océan**, **Aurore**, **Nébuleuse**,
   **Framboise**, **Crépuscule**, **Lagon**, **Forêt**, **Lave**, **Glacier** ou **Graphite**), ou un dégradé
   **Personnalisé** : choisissez ses deux couleurs (toujours visibles sous les pastilles ; en choisir une passe en
-  **Personnalisé**), l'aperçu s'applique en direct. Le changement est immédiat et suit
-  votre compte sur tous vos appareils. Les consoles et l'éditeur de
+  **Personnalisé**), l'aperçu s'applique en direct ; et **Fond animé** : des vagues qui ondulent derrière le panel,
+  comme sur l'écran de connexion, aux couleurs choisies (désactivé : un fond uni ; immobiles si l'appareil demande de
+  réduire les animations). Les jauges et courbes du processeur, de la mémoire et du stockage gardent toujours leurs
+  propres couleurs. Le changement est immédiat et suit votre compte sur tous vos appareils. Les consoles et l'éditeur de
   fichiers restent sombres dans les deux thèmes, pour la lisibilité du code.
 
 Les administrateurs gèrent les comptes dans **Paramètres → Utilisateurs** : **Ajouter un utilisateur** (avec son

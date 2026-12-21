@@ -12,7 +12,7 @@ import { renderSettings } from './pages/settings.js';
 import { renderStorage } from './pages/storage.js';
 import { renderHelp } from './pages/help.js';
 import { isAdmin, onAppsChange, refreshApps, saveAppOrder, sortedApps, state } from './state.js';
-import { applyAppearance, initAppearance } from './theme.js';
+import { applyAppearance, initAppearance, syncWallpaper } from './theme.js';
 import {
   initDesktopGlobals,
   menubarHTML,
@@ -229,6 +229,7 @@ async function startSession(user) {
   state.user = user;
   applyAppearance(user.prefs, { animate: false });
   renderShell();
+  syncWallpaper();
   await refreshApps();
   clearInterval(poller);
   poller = setInterval(refreshApps, 3000);
@@ -243,6 +244,7 @@ async function startSession(user) {
 
 function endSession(setupRequired = false) {
   document.body.classList.remove('os');
+  syncWallpaper();
   state.user = null;
   state.apps = [];
   state.appsLoaded = false;

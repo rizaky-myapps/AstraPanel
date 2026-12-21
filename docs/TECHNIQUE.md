@@ -252,8 +252,13 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   (`src/metrics.js`), débit réseau d'après `/proc/net/dev` sans les interfaces virtuelles (`networkBytes`).
   `GET /api/system/metrics` demande `systemStats`. Aperçu au survol (`public/js/app-peek.js`) : 500 ms sur une
   application, puis `GET /api/apps/:id/metrics?range=1h` (gardé 15 s).
-- Apparence : fond `body::before` (dégradé accent → accent 2, `filter: blur`, opacité `--wall-tint`) ; changement de
-  thème en fondu par `document.startViewTransition` (sinon classe `theme-anim`), sans animation au chargement ni avec
+- Apparence : fond uni (`--wall-1` → `--wall-2`, sans la couleur d'accent). Fond animé (`prefs.wallpaper = 'waves'`,
+  `PATCH /api/account/preferences`, valeurs `plain` / `waves`) : `syncWallpaper()` (`public/js/theme.js`) pose un
+  canevas fixe `.wall-waves` sous le panel une fois la session ouverte (`body.os`), animé par `startWaves`
+  (`public/js/waves.js`, 30 images/s, intensité 0,75), retiré au retour au fond uni ou à la déconnexion. Mesures :
+  couleurs fixes `--m-cpu`, `--m-mem`, `--m-disk`, `--m-net-in`, `--m-net-out` (jauges, courbes `data-series`,
+  barres des tuiles, aperçu au survol), indépendantes de l'accent. Changement de thème en fondu par
+  `document.startViewTransition` (sinon classe `theme-anim`), sans animation au chargement ni avec
   `prefers-reduced-motion`.
 - Disque d'une application débranché : un fichier repère (`<montage>/astrapanel/.disque-astrapanel`, posé par le
   panel quand le disque est vraiment monté) prouve sa présence. Vérifié toutes les 5 s (`checkStorage`) : sans lui,
@@ -266,7 +271,10 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   précis) ; d'où les tags Bots / Sites / Serveurs des disques. Jauge du tableau de bord : tous les disques montés
   additionnés (`allDisks`, `src/system.js`).
 - Domaines des applications : `GET /api/domains` propose les zones Cloudflare (mode « Géré depuis le panel ») et les
-  domaines déjà utilisés ; l'interface compose sous-domaine + domaine (`public/js/domain-picker.js`).
+  domaines déjà utilisés ; l'interface compose sous-domaine + domaine (`public/js/domain-picker.js`). Le texte resté
+  dans le champ sans « + » est ajouté à l'envoi du formulaire (`commitPendingDomains(form)`, mêmes vérifications que
+  « + » ; refusé : erreur sous le champ, rien n'est envoyé). Champ sur une colonne (`.domain-field`), toute la largeur
+  dans une carte étroite (requête de conteneur `domain-form`).
 - Liste des applications : rangée par catégorie (`APP_GROUPS` dans `public/js/ui.js` : bots, sites, serveurs), puis
   dans l'ordre choisi par glisser-déposer (`public/js/sortable.js` : souris, appui long au toucher, Alt + flèches).
   Cet ordre est propre à chaque compte : `prefs.appOrder` (identifiants des applications), enregistré par

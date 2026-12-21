@@ -11,7 +11,7 @@ let timer = null;
 let current = null; // lien survolé
 let box = null;
 
-function spark(points, max) {
+function spark(points, kind, max) {
   const valid = points.filter((p) => p[1] !== null && p[1] !== undefined);
   if (valid.length < 2) return html`<div class="peek-empty">Pas encore de mesure</div>`;
   const t0 = valid[0][0];
@@ -21,7 +21,7 @@ function spark(points, max) {
   const top = max || Math.max(...valid.map((p) => p[1]), 1);
   const xy = (p) => `${(((p[0] - t0) / (t1 - t0 || 1)) * W).toFixed(1)},${(H - 2 - (Math.min(p[1], top) / top) * (H - 4)).toFixed(1)}`;
   const line = valid.map((p, i) => `${i ? 'L' : 'M'}${xy(p)}`).join('');
-  return html`<svg class="peek-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path class="area" d="${line}L${W},${H}L0,${H}Z"></path><path class="line" d="${line}"></path></svg>`;
+  return html`<svg class="peek-spark ${kind}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path class="area" d="${line}L${W},${H}L0,${H}Z"></path><path class="line" d="${line}"></path></svg>`;
 }
 
 function render(app, data) {
@@ -32,9 +32,9 @@ function render(app, data) {
   const mem = data ? data.points.map((p) => [p[0], p[2]]) : [];
   return html`<div class="peek-head"><span class="app-icon ${app.type}">${icon(type.icon)}</span><div><b>${app.name}</b><div class="peek-type">${type.label}</div></div><span class="badge ${s.cls}">${s.label}</span></div>
     <div class="peek-row"><span>${icon('cpu')} Processeur</span><b>${rt.status === 'running' && rt.cpu !== null ? formatPercent(rt.cpu) : '—'}</b></div>
-    ${data ? spark(cpu) : html`<div class="peek-empty">Chargement…</div>`}
+    ${data ? spark(cpu, 'cpu') : html`<div class="peek-empty">Chargement…</div>`}
     <div class="peek-row"><span>${icon('memory')} Mémoire</span><b>${rt.status === 'running' && rt.memory ? formatBytes(rt.memory) : '—'}</b></div>
-    ${data ? spark(mem.map((p) => [p[0], p[1] === null || p[1] === undefined ? null : p[1]])) : ''}
+    ${data ? spark(mem.map((p) => [p[0], p[1] === null || p[1] === undefined ? null : p[1]]), 'mem') : ''}
     <div class="peek-foot">Dernière heure</div>`;
 }
 

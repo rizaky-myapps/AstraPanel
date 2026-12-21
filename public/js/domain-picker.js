@@ -1,7 +1,9 @@
 // Choix des noms de domaine d'une application : un sous-domaine (obligatoire), le domaine dans un menu (s'il y en a
-// plusieurs), puis « + ». Chaque domaine ajouté devient une bulle rectangulaire, retirée par sa petite croix.
+// plusieurs), puis « + » (ou l'envoi du formulaire). Chaque domaine ajouté devient une bulle rectangulaire, retirée par sa petite croix.
 // La liste est gardée dans un champ caché name="domains" (valeurs séparées par des virgules) : les formulaires la
 // lisent comme avant, et un événement « input » prévient la page à chaque changement.
+// Le « + » sert surtout à mettre plusieurs domaines : un domaine tapé sans « + » est ajouté à l'envoi du formulaire
+// (commitPendingDomains), et le « + » se fait remarquer tant que du texte attend dans le champ.
 import { api } from './api.js';
 import { html, icon, setHTML } from './ui.js';
 
@@ -9,6 +11,8 @@ const SUB_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a
 const ROOT_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const MAX = 20;
 let rootsCache = null;
+// sélecteurs branchés : ajout du domaine tapé mais pas encore ajouté (renvoie false s'il est refusé)
+const pending = new WeakMap();
 
 // Domaines proposés (zones Cloudflare, domaines déjà utilisés), gardés une minute
 function loadRoots() {
@@ -29,10 +33,10 @@ export function domainPickerHTML(value, { placeholder = 'sous-domaine', max = MA
     <input type="hidden" name="domains" value="${domains.join(',')}" />
     <div class="domain-chips">${chipsHTML(domains)}</div>
     <div class="domain-add" ${domains.length >= max ? 'hidden' : ''}>
+      <span class="domain-add-icon" aria-hidden="true">${icon('globe')}</span>
       <input type="text" class="mono" data-sub placeholder="${placeholder}" aria-label="Sous-domaine (obligatoire)" spellcheck="false" autocomplete="off" />
-      <span class="domain-dot">.</span>
       <span class="domain-roots" data-roots><span class="spinner sm"></span></span>
-      <button type="button" class="btn btn-sm btn-icon" data-add title="Ajouter ce domaine" aria-label="Ajouter ce domaine">${icon('plus')}</button>
+      <button type="button" class="btn btn-sm btn-icon domain-add-btn" data-add title="Ajouter ce domaine" aria-label="Ajouter ce domaine">${icon('plus')}</button>
     </div>
     <div class="domain-check" data-check hidden></div>
     <div class="error-text" data-error></div>
@@ -45,18 +49,32 @@ function chipsHTML(domains) {
   );
 }
 
+// À l'envoi d'un formulaire : ajoute aux listes le domaine tapé dans chaque sélecteur sans avoir cliqué sur « + ».
+// false si l'un d'eux est refusé (l'erreur s'affiche sous le champ, qui reprend le focus) : ne rien envoyer.
+export function commitPendingDomains(scope) {
+  for (const box of scope?.querySelectorAll('.domain-picker') || []) {
+    const commit = pending.get(box);
+    if (commit && !commit()) return false;
+  }
+  return true;
+}
+
 // Branche le sélecteur (une fois le HTML inséré). value : liste à afficher à la place de celle du HTML.
 export async function mountDomainPicker(box, value = null) {
   if (!box) return;
   const hidden = box.querySelector('input[name=domains]');
   const sub = box.querySelector('[data-sub]');
   const error = box.querySelector('[data-error]');
+  const addRow = box.querySelector('.domain-add');
+  // du texte attend dans le champ : le « + » se fait remarquer
+  const markPending = () => addRow.classList.toggle('has-text', Boolean(sub.value.trim()));
+  sub.addEventListener('input', markPending);
   let domains = value ? list(value) : list(hidden.value);
   const max = Number(box.dataset.max) || MAX;
   const draw = () => {
     hidden.value = domains.join(',');
     setHTML(box.querySelector('.domain-chips'), chipsHTML(domains));
-    box.querySelector('.domain-add').hidden = domains.length >= max;
+    addRow.hidden = domains.length >= max;
   };
   const changed = () => {
     draw();
@@ -135,27 +153,43 @@ export async function mountDomainPicker(box, value = null) {
     if (e.target.matches('[data-root-text]')) runCheck();
   });
 
-  const add = () => {
+  // Ajoute le domaine tapé ; true si c'est fait. submit : ajout fait à l'envoi du formulaire (le focus reste en place)
+  const add = ({ submit = false } = {}) => {
     const s = sub.value.trim().toLowerCase().replace(/\.+$/, '');
     const root = rootValue();
     error.textContent = '';
-    if (!s) return (error.textContent = 'Indiquez un sous-domaine (par exemple : mc, www, api)');
-    if (!SUB_RE.test(s)) return (error.textContent = 'Sous-domaine invalide : lettres, chiffres et tirets');
-    if (!ROOT_RE.test(root)) return (error.textContent = 'Indiquez le domaine (par exemple : mondomaine.fr)');
+    const refuse = (message) => {
+      error.textContent = message;
+      if (submit) sub.focus();
+      return false;
+    };
+    if (!s) return refuse('Indiquez un sous-domaine (par exemple : mc, www, api)');
+    if (!SUB_RE.test(s)) return refuse('Sous-domaine invalide : lettres, chiffres et tirets');
+    if (!ROOT_RE.test(root)) return refuse('Indiquez le domaine (par exemple : mondomaine.fr)');
     const domain = `${s}.${root}`;
-    if (domain.length > 253) return (error.textContent = 'Nom de domaine trop long');
-    if (domains.includes(domain)) return (error.textContent = `${domain} est déjà ajouté`);
-    if (domains.length >= max) return (error.textContent = max === 1 ? 'Un seul domaine : retirez d’abord celui-ci' : `${max} domaines au maximum`);
+    if (domain.length > 253) return refuse('Nom de domaine trop long');
+    if (domains.includes(domain)) {
+      // à l'envoi, un domaine déjà dans la liste n'est pas une erreur : le champ est simplement vidé
+      if (!submit) return refuse(`${domain} est déjà ajouté`);
+      sub.value = '';
+      markPending();
+      showCheck(null);
+      return true;
+    }
+    if (domains.length >= max) return refuse(max === 1 ? 'Un seul domaine : retirez d’abord celui-ci' : `${max} domaines au maximum`);
     // déjà utilisé ailleurs dans le panel : refusé tout de suite (les autres avertissements n'empêchent pas l'ajout)
-    if (checked.name === domain && (checked.status === 'taken' || checked.status === 'invalid')) return (error.textContent = check.textContent);
+    if (checked.name === domain && (checked.status === 'taken' || checked.status === 'invalid')) return refuse(check.textContent);
     domains.push(domain);
     sub.value = '';
+    markPending();
     checked = { name: '', status: null };
     showCheck(null);
     changed();
-    if (domains.length < max) sub.focus();
+    if (!submit && domains.length < max) sub.focus();
+    return true;
   };
-  box.querySelector('[data-add]').addEventListener('click', add);
+  pending.set(box, () => !sub.value.trim() || add({ submit: true }));
+  box.querySelector('[data-add]').addEventListener('click', () => add());
   // Entrée dans le champ : ajoute le domaine (sans envoyer le formulaire)
   box.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.target === sub || e.target.matches('[data-root-text]'))) {

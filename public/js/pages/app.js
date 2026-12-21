@@ -6,7 +6,7 @@ import { renderLineChart } from '../chart.js';
 import { newState, renderAnsi } from '../ansi.js';
 import { FLAVOR_LABELS, fillVersions, limitPortField, mcFieldsHTML, mcInfo, readMcFields } from '../minecraft-ui.js';
 import { FIVEM_MODE_LABELS, fivemFieldsHTML, readFivemFields } from '../fivem-ui.js';
-import { domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
+import { commitPendingDomains, domainPickerHTML, mountDomainPicker } from '../domain-picker.js';
 import {
   $,
   avatar,
@@ -1032,8 +1032,8 @@ function otherSettings(el, page, app) {
                   <label>Port</label>
                   <input type="number" name="port" value="${app.port || ''}" min="1024" max="65535" />
                 </div>
-                <div class="field full">
-                  <label>Nom(s) de domaine ${tip('Publiés en HTTPS par le tunnel Cloudflare (Paramètres → Tunnel Cloudflare) : un sous-domaine, le domaine, puis « + ». La croix d’une bulle retire le domaine. Cliquez ensuite sur Enregistrer.')}</label>
+                <div class="field domain-field">
+                  <label>Nom(s) de domaine ${tip('Publiés en HTTPS par le tunnel Cloudflare (Paramètres → Tunnel Cloudflare) : un sous-domaine et le domaine, puis Enregistrer. « + » sert à en mettre plusieurs ; la croix d’une bulle retire un domaine.')}</label>
                   ${domainPickerHTML(app.domains, { placeholder: 'www', app: app.id })}
                 </div>`
             : ''}
@@ -1055,6 +1055,8 @@ function otherSettings(el, page, app) {
   $('#settings-form', el).addEventListener('submit', (e) => {
     e.preventDefault();
     const form = e.target;
+    // domaine tapé sans « + » : ajouté maintenant (refusé : l'erreur s'affiche sous le champ)
+    if (!commitPendingDomains(form)) return;
     const values = Object.fromEntries(new FormData(form));
     const body = {
       name: values.name,
@@ -1108,8 +1110,8 @@ async function minecraftSettings(el, page, app) {
               <label for="mc-port">Port ${tip('Les joueurs se connectent avec l’adresse de la machine et ce port. Pour jouer depuis Internet, ce port doit être ouvert dans votre box : Paramètres → Gestion de PORT peut s’en charger.')}</label>
               <input id="mc-port" type="number" name="port" value="${app.port || ''}" min="1024" max="65535" />
             </div>
-            <div class="field full">
-              <label>Nom de domaine ${tip('Adresse que les joueurs tapent dans Minecraft : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box (plus un enregistrement SRV si le port n’est pas 25565), et le tient à jour si elle change.')}</label>
+            <div class="field domain-field">
+              <label>Nom de domaine ${tip('Adresse que les joueurs tapent dans Minecraft : un sous-domaine et le domaine (« + » en ajoute d’autres). Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box (plus un enregistrement SRV si le port n’est pas 25565), et le tient à jour si elle change.')}</label>
               ${domainPickerHTML(app.domains, { placeholder: 'mc', app: app.id, kind: 'dns' })}
             </div>
             <div class="full" id="mc-domain-guide"></div>
@@ -1198,6 +1200,7 @@ async function minecraftSettings(el, page, app) {
         error.textContent = 'Mémoire : le minimum doit être inférieur ou égal au maximum';
         return;
       }
+      if (!commitPendingDomains(form)) return;
       withBusy(e.submitter, async () => {
         const result = await api.patch(`/apps/${app.id}`, {
           name: form.name.value,
@@ -1231,8 +1234,8 @@ function fivemSettings(el, page, app) {
             <label for="mc-port">Port ${tip('Port du jeu (TCP et UDP). Pour jouer depuis Internet, il doit être ouvert dans votre box : Paramètres → Gestion de PORT peut s’en charger.')}</label>
             <input id="mc-port" type="number" name="port" value="${app.port || ''}" min="1024" max="65535" />
           </div>
-          <div class="field full">
-            <label>Nom de domaine ${tip('Adresse que les joueurs tapent dans FiveM (F8 → connect) : un sous-domaine, le domaine, puis « + ». Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box, tenu à jour si elle change.')}</label>
+          <div class="field domain-field">
+            <label>Nom de domaine ${tip('Adresse que les joueurs tapent dans FiveM (F8 → connect) : un sous-domaine et le domaine. Le panel crée chez Cloudflare un enregistrement « DNS uniquement » vers l’adresse IP publique de votre box, tenu à jour si elle change.')}</label>
             ${domainPickerHTML(app.domains, { placeholder: 'rp', max: 1, app: app.id, kind: 'dns' })}
           </div>
           <div class="full">
@@ -1268,6 +1271,7 @@ function fivemSettings(el, page, app) {
       error.textContent = 'Sans txAdmin, la clé de licence est obligatoire (portal.cfx.re)';
       return;
     }
+    if (!commitPendingDomains(form)) return;
     withBusy(e.submitter, async () => {
       const result = await api.patch(`/apps/${app.id}`, {
         name: form.name.value,
@@ -1532,7 +1536,7 @@ async function nasStatsTab(el, page, app) {
           ${NAS_RANGES.map((r) => html`<button type="button" data-range="${r.id}" aria-pressed="${r.id === range}">${r.label}</button>`)}
         </div>
       </div>
-      <div class="card chart-card"><div class="chart-head"><h3>${icon('folder')} Place occupée</h3><span class="chart-summary"></span></div><div class="chart-body" id="nas-chart"></div></div>
+      <div class="card chart-card" data-series="disk"><div class="chart-head"><h3>${icon('folder')} Place occupée</h3><span class="chart-summary"></span></div><div class="chart-body" id="nas-chart"></div></div>
     </div>`,
   );
   const known = (v) => v !== null && v !== undefined;

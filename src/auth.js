@@ -268,11 +268,13 @@ export function publicUser(user) {
     avatar: user.avatar?.v || null,
     // ce que le compte peut faire (créer des applications, limites…) : tout pour un administrateur
     perms: accountPerms(user),
-    // apparence choisie par le compte (thème clair / sombre / automatique, couleur d'accent) et ordre des applications
+    // apparence choisie par le compte (thème clair / sombre / automatique, couleur d'accent, fond animé) et ordre des
+    // applications
     prefs: {
       theme: user.prefs?.theme || 'auto',
       accent: user.prefs?.accent || 'solaire',
       ...(user.prefs?.custom ? { custom: user.prefs.custom } : {}),
+      ...(user.prefs?.wallpaper === 'waves' ? { wallpaper: 'waves' } : {}),
       // ordre choisi pour la liste des applications (glisser-déposer)
       ...(user.prefs?.appOrder?.length ? { appOrder: user.prefs.appOrder } : {}),
     },

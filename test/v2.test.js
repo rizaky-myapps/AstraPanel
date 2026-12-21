@@ -1166,6 +1166,14 @@ test('compte : pseudo, photo de profil, autres appareils, activité', async (t) 
   res = await ctx.request('PATCH', '/api/account/preferences', { body: { theme: 'dark' } });
   assert.deepEqual(res.data.user.prefs, { theme: 'dark', accent: 'ocean' });
   assert.deepEqual((await ctx.request('GET', '/api/auth/status')).data.user.prefs, { theme: 'dark', accent: 'ocean' });
+  // fond animé (vagues) : gardé avec le compte, valeurs connues seulement ; « plain » revient au fond uni par défaut
+  res = await ctx.request('PATCH', '/api/account/preferences', { body: { wallpaper: 'waves' } });
+  assert.deepEqual(res.data.user.prefs, { theme: 'dark', accent: 'ocean', wallpaper: 'waves' });
+  assert.equal((await ctx.request('GET', '/api/auth/status')).data.user.prefs.wallpaper, 'waves');
+  res = await ctx.request('PATCH', '/api/account/preferences', { body: { wallpaper: '<video>' } });
+  assert.equal(res.status, 400);
+  res = await ctx.request('PATCH', '/api/account/preferences', { body: { wallpaper: 'plain' } });
+  assert.deepEqual(res.data.user.prefs, { theme: 'dark', accent: 'ocean' });
 
   // --- ordre des applications (glisser-déposer) : gardé avec le compte, sans doublon ni application supprimée,
   // identifiants valides seulement

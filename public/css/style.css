@@ -3518,7 +3518,7 @@ a.desk-pill:hover {
   gap: 12px;
 }
 .gauge {
-  --gauge: var(--accent);
+  --gauge: var(--m-cpu);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3535,13 +3535,13 @@ a.gauge:hover {
   border-color: var(--border-2);
 }
 .gauge-cpu {
-  --gauge: var(--accent);
+  --gauge: var(--m-cpu);
 }
 .gauge-mem {
-  --gauge: var(--accent-2);
+  --gauge: var(--m-mem);
 }
 .gauge-disk {
-  --gauge: #60a5fa;
+  --gauge: var(--m-disk);
 }
 .gauge-temp {
   --gauge: var(--ok);
@@ -4667,59 +4667,58 @@ textarea:focus {
    ===================================================================================================== */
 :root {
   --menubar-h: 46px;
-  --wall-1: #18141b;
+  --wall-1: #16181d;
   --wall-2: #0a0b0e;
-  --wall-tint: 0.34;
-  --wall-glow-1: 0.34;
-  --wall-glow-2: 0.26;
-  --wall-glow-3: 0.14;
   --menubar-bg: rgba(14, 15, 19, 0.72);
   --window-bg: rgba(19, 20, 25, 0.86);
   --window-bar-bg: rgba(25, 26, 32, 0.92);
+  /* mesures de la machine et des applications : une couleur fixe par mesure, quelle que soit la couleur d'accent */
+  --m-cpu: #38bdf8;
+  --m-mem: #a78bfa;
+  --m-disk: #f472b6;
+  --m-net-in: #22d3ee;
+  --m-net-out: #fb923c;
 }
 :root[data-theme='light'] {
-  --wall-1: #fbf5f3;
-  --wall-2: #edf0f6;
-  --wall-tint: 0.26;
-  --wall-glow-1: 0.3;
-  --wall-glow-2: 0.24;
-  --wall-glow-3: 0.14;
+  --wall-1: #f7f8fa;
+  --wall-2: #e8ebf0;
   --menubar-bg: rgba(255, 255, 255, 0.7);
   --window-bg: rgba(250, 250, 252, 0.88);
   --window-bar-bg: rgba(244, 245, 248, 0.94);
+  --m-cpu: #0284c7;
+  --m-mem: #7c3aed;
+  --m-disk: #db2777;
+  --m-net-in: #0891b2;
+  --m-net-out: #ea580c;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme='dark']) {
-    --wall-1: #fbf5f3;
-    --wall-2: #edf0f6;
-    --wall-glow-1: 0.3;
-    --wall-glow-2: 0.24;
-    --wall-glow-3: 0.14;
+    --wall-1: #f7f8fa;
+    --wall-2: #e8ebf0;
+    --m-cpu: #0284c7;
+    --m-mem: #7c3aed;
+    --m-disk: #db2777;
+    --m-net-in: #0891b2;
+    --m-net-out: #ea580c;
     --menubar-bg: rgba(255, 255, 255, 0.7);
     --window-bg: rgba(250, 250, 252, 0.88);
     --window-bar-bg: rgba(244, 245, 248, 0.94);
   }
 }
 
-/* fond d'écran : dégradé entre les deux couleurs d'apparence (accent → accent 2), adouci par un grand flou, sur le
-   fond du thème ; les fenêtres en verre dépoli passent par-dessus */
+/* fond d'écran : dégradé neutre du thème (sans la couleur d'accent) ; les fenêtres en verre dépoli passent par-dessus.
+   Fond animé (réglage du compte, Mon compte → Apparence) : les vagues de l'écran de connexion, sur un canevas fixe. */
 body {
   background: linear-gradient(160deg, var(--wall-1), var(--wall-2));
   background-attachment: fixed;
 }
-body::before {
-  content: '';
+.wall-waves {
   position: fixed;
-  inset: -12%;
+  inset: 0;
   z-index: -1;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
-  background:
-    radial-gradient(60% 70% at 8% 10%, rgb(var(--accent-rgb)), transparent 72%),
-    radial-gradient(65% 75% at 95% 92%, rgb(var(--accent-2-rgb)), transparent 72%),
-    linear-gradient(135deg, rgb(var(--accent-rgb)) 0%, rgb(var(--accent-3-rgb)) 50%, rgb(var(--accent-2-rgb)) 100%);
-  filter: blur(110px) saturate(1.15);
-  opacity: var(--wall-tint);
-  transform: translateZ(0);
 }
 
 /* structure : barre du haut, panneau latéral, fenêtre */
@@ -6183,11 +6182,11 @@ a.dash-stat.gauge:hover {
   inset: 0 auto 0 0;
   width: var(--v);
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--m-cpu) 55%, #fff), var(--m-cpu));
   transition: width 0.6s ease;
 }
 .dash-meter.mem i::after {
-  background: linear-gradient(90deg, var(--accent-2), #8b6cff);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--m-mem) 55%, #fff), var(--m-mem));
 }
 .dash-app-new {
   align-items: center;
@@ -6272,15 +6271,22 @@ a.dash-stat.gauge:hover {
   height: 16px;
 }
 
-/* historique : une couleur par mesure, comme les jauges */
-.dash .chart-card[data-series='cpu'] {
-  --series: var(--accent);
+/* historique : une couleur par mesure, comme les jauges (tableau de bord, Statistiques, statistiques d'une application) */
+.chart-card[data-series='cpu'] {
+  --series: var(--m-cpu);
 }
-.dash .chart-card[data-series='temp'] {
+.chart-card[data-series='temp'] {
   --series: var(--ok);
 }
-.dash .chart-card[data-series='mem'] {
-  --series: var(--accent-2);
+.chart-card[data-series='mem'] {
+  --series: var(--m-mem);
+}
+.chart-card[data-series='disk'] {
+  --series: var(--m-disk);
+}
+.chart-card[data-series='net'] {
+  --series: var(--m-net-in);
+  --series-2: var(--m-net-out);
 }
 .dash .chart-card .chart-head h3 svg {
   color: var(--series);
@@ -6496,6 +6502,22 @@ a.dash-stat.gauge:hover {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+/* thème (clair, sombre…) et interrupteur du fond animé sur une ligne ; l'un sous l'autre si la place manque */
+.appearance-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+}
+.appearance-top .theme-choice {
+  flex: 1 1 280px;
+  width: auto;
+}
+.wallpaper-choice {
+  flex: none;
+  align-items: center;
+  white-space: nowrap;
 }
 .activity-count {
   display: inline-block;
@@ -7489,41 +7511,140 @@ select option {
   width: 13px;
   height: 13px;
 }
+/* ligne d'ajout : un seul champ encadré (icône, sous-domaine, « . », domaine, « + »), bien visible */
 .domain-add {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   min-width: 0;
+  min-height: 44px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.domain-add:hover {
+  border-color: rgba(var(--accent-rgb), 0.45);
+}
+.domain-add:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.16);
+}
+.domain-add[hidden] {
+  display: none;
+}
+.domain-add-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--accent-fg);
+}
+.domain-add-icon svg {
+  width: 17px;
+  height: 17px;
+}
+.domain-add input[type='text'],
+.domain-add select {
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
+}
+.domain-add input[type='text']:focus,
+.domain-add select:focus {
+  box-shadow: none;
 }
 .domain-add [data-sub] {
-  flex: 1 1 120px;
+  flex: 1 1 80px;
   min-width: 0;
-}
-.domain-dot {
-  color: var(--muted);
-  font-weight: 700;
+  padding: 6px 4px 6px 8px;
+  font-weight: 600;
 }
 .domain-roots {
   display: flex;
-  flex: 1 1 160px;
+  flex: 1 1 130px;
+  align-items: center;
   min-width: 0;
+  min-height: 34px;
+  border-radius: 8px;
+  background: rgba(var(--ink-rgb), 0.06);
+}
+.domain-roots:has(.domain-root) {
+  flex: 0 1 auto;
+}
+/* le domaine : une étiquette teintée « .mondomaine.fr » au bout du champ (menu, texte fixe ou champ libre) */
+.domain-roots::before {
+  content: '.';
+  flex: none;
+  padding-left: 10px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-weight: 700;
+}
+.domain-roots .spinner {
+  margin: 0 10px 0 6px;
 }
 .domain-roots select,
-.domain-roots input {
+.domain-roots input,
+.domain-root {
   width: 100%;
   min-width: 0;
+  padding: 6px 10px 6px 1px;
+  color: var(--text-soft);
+}
+.domain-roots select {
+  padding-right: 28px;
+  font-family: var(--mono);
+  font-size: 13px;
 }
 .domain-root {
+  display: block;
   overflow: hidden;
-  padding: 0 4px;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .domain-add [data-add] {
   flex: none;
+  margin-left: 4px;
+}
+/* du texte attend dans le champ : le « + » se fait remarquer (il sera aussi ajouté à l'enregistrement) */
+.domain-add.has-text [data-add] {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  border-color: transparent;
+  color: #fff;
+  animation: domain-add-pulse 1.4s ease-out 3;
+}
+.domain-add.has-text [data-add]:hover {
+  filter: brightness(1.08);
+}
+@keyframes domain-add-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0.55);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 8px rgba(var(--accent-rgb), 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .domain-add.has-text [data-add] {
+    animation: none;
+  }
 }
 .domain-picker .error-text {
   min-height: 0;
+}
+/* champ des domaines : une colonne du formulaire ; toute la largeur dans une carte étroite (SFTP, lecteur réseau) */
+.form-grid:has(> .domain-field) {
+  container: domain-form / inline-size;
+}
+@container domain-form (max-width: 640px) {
+  .domain-field {
+    grid-column: 1 / -1;
+  }
 }
 
 /* ---- SFTP ---- */
@@ -7564,29 +7685,6 @@ select option {
 }
 .sftp-modal {
   max-width: 560px;
-}
-.domain-roots:has(.domain-root) {
-  flex: 0 1 auto;
-}
-/* le domaine à configurer, encadré comme un champ (texte fixe quand il n'y en a qu'un) */
-.domain-add {
-  align-items: stretch;
-}
-.domain-add[hidden] {
-  display: none;
-}
-.domain-dot,
-.domain-add [data-add] {
-  align-self: center;
-}
-.domain-root {
-  display: flex;
-  align-items: center;
-  padding: 0 12px;
-  border: 1px solid var(--border-2);
-  border-radius: var(--radius-sm);
-  background: var(--input-bg);
-  color: var(--text-soft);
 }
 .sftp-remote {
   display: flex;
@@ -7911,14 +8009,20 @@ select option {
   height: 46px;
   margin-top: 2px;
 }
+.peek-spark {
+  --series: var(--m-cpu);
+}
+.peek-spark.mem {
+  --series: var(--m-mem);
+}
 .peek-spark .line {
   fill: none;
-  stroke: var(--accent);
+  stroke: var(--series);
   stroke-width: 1.6;
   vector-effect: non-scaling-stroke;
 }
 .peek-spark .area {
-  fill: var(--accent);
+  fill: var(--series);
   fill-opacity: 0.12;
 }
 .peek-empty {
