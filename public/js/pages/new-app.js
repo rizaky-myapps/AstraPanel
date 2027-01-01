@@ -8,7 +8,7 @@ import { commitPendingDomains, domainPickerHTML, mountDomainPicker } from '../do
 import { navigate } from '../router.js';
 
 const TYPES = [
-  { id: 'bot', title: 'Bot Discord', desc: 'Un bot discord.js, ou tout programme Node.js sans site web.', icon: 'bot', placeholder: 'Mon super bot' },
+  { id: 'bot', title: 'Bot Discord', desc: 'Un bot discord.js ou discord.py, ou tout programme Node.js ou Python sans site web. Choisissez le langage à l’étape 2.', icon: 'bot', placeholder: 'Mon super bot' },
   { id: 'node', title: 'Site Node.js', desc: 'Express, Fastify, Next.js… Le port est fourni via la variable PORT.', icon: 'globe', placeholder: 'Mon site' },
   { id: 'static', title: 'Site statique', desc: 'HTML / CSS / JS, ou le résultat d’un build (Vite, React…).', icon: 'layers', placeholder: 'Mon site' },
   { id: 'game', title: 'Serveur de jeu', desc: 'Minecraft (Paper, Forge, Vanilla) ou FiveM : le panel télécharge le serveur, puis le démarre. Choisissez le jeu à l’étape 2.', icon: 'cube', placeholder: 'Mon serveur' },
@@ -18,6 +18,11 @@ const TYPES = [
 const GAMES = [
   { id: 'minecraft', title: 'Minecraft', desc: 'Java Edition · Paper, Forge, Vanilla', icon: 'cube' },
   { id: 'fivem', title: 'FiveM', desc: 'GTA V · txAdmin ou server.cfg', icon: 'car' },
+];
+// langage d'un bot : commandes proposées par défaut
+const LANGS = [
+  { id: 'node', title: 'Node.js', desc: 'discord.js · package.json', icon: 'nodejs', start: 'npm start', install: 'npm install' },
+  { id: 'python', title: 'Python', desc: 'discord.py · requirements.txt', icon: 'python', start: 'python3 main.py', install: 'pip install -r requirements.txt' },
 ];
 const ENGINES = [
   { id: 'mongodb', title: 'MongoDB', desc: 'Sites et bots', icon: 'leaf', port: 27017 },
@@ -37,7 +42,9 @@ const domainNote = () => html`<span class="faint">(${mustDomain() ? 'obligatoire
 const canCreate = (id) =>
   id === 'nas' ? isAdmin() : id === 'game' ? GAMES.some((g) => allowedTypes().includes(g.id)) : id === 'database' ? ENGINES.some((d) => allowedTypes().includes(d.id)) : allowedTypes().includes(id);
 
-const defaultStart = (type) => (type === 'static' ? '' : 'npm start');
+const langOf = (id) => LANGS.find((l) => l.id === id) || LANGS[0];
+const defaultStart = (type, lang) => (type === 'static' ? '' : type === 'bot' ? langOf(lang).start : 'npm start');
+const defaultInstall = (type, lang) => (type === 'bot' ? langOf(lang).install : 'npm install');
 
 // L'application est créée avec un dossier vide : le code s'ajoute ensuite depuis ses onglets « Fichiers » ou
 // « Déploiement » (dépôt Git, archive), et ses variables (.env) depuis l'onglet « Variables ».
@@ -54,9 +61,11 @@ export function renderNewApp(view) {
     // base de données : moteur, version (série), accès, mémoire cache en Mo
     db: { engine: ENGINES.find((d) => allowedTypes().includes(d.id))?.id || 'mongodb', series: 'latest', access: 'local', cacheMb: 256 },
     quotaGb: '',
+    lang: 'node', // bot : Node.js ou Python
     startCommand: defaultStart('bot'),
     startTouched: false,
     installCommand: 'npm install',
+    installTouched: false,
     buildCommand: '',
     staticDir: '.',
     spa: false,
@@ -124,6 +133,8 @@ export function renderNewApp(view) {
     const isFx = isGame && f.game === 'fivem';
     const isNas = f.type === 'nas';
     const isDb = f.type === 'database';
+    const isBot = f.type === 'bot';
+    const isPy = isBot && f.lang === 'python';
     const engine = ENGINES.find((d) => d.id === f.db.engine);
     const versions = dbVersions[f.db.engine];
     const hasPort = (f.type === 'node' || isStatic);
@@ -270,21 +281,34 @@ export function renderNewApp(view) {
                     </div>
                     <div class="full error-text"></div>`
                 : ''}
+              ${isBot
+                ? html`<div class="field full">
+                    <label>Langage ${tip('Node.js : dépendances de package.json installées par npm. Python : dépendances de requirements.txt installées par pip dans un environnement virtuel propre au bot (.venv), où python3 et pip sont ceux du bot.')}</label>
+                    <div class="choices game-choices">
+                      ${LANGS.map(
+                        (l) => html`<button type="button" class="choice ${l.id === f.lang ? 'selected' : ''}" data-lang="${l.id}" aria-pressed="${l.id === f.lang}">
+                          <div class="t"><span class="app-icon lang-${l.id}">${icon(l.icon)}</span> ${l.title}</div>
+                          <div class="d">${l.desc}</div>
+                        </button>`,
+                      )}
+                    </div>
+                  </div>`
+                : ''}
               ${isStatic || isGame || isNas || isDb
                 ? ''
                 : html`<div class="field full">
-                    <label>Commande de démarrage ${tip(html`Par exemple <code>node index.js</code>, plus léger que <code>npm start</code> (un seul processus au lieu de deux).`)}</label>
+                    <label>Commande de démarrage ${tip(isPy ? html`Par exemple <code>python3 bot.py</code> si votre fichier principal s'appelle bot.py.` : html`Par exemple <code>node index.js</code>, plus léger que <code>npm start</code> (un seul processus au lieu de deux).`)}</label>
                     <input type="text" name="startCommand" class="mono" value="${f.startCommand}" spellcheck="false" />
                   </div>`}
               ${isGame || isNas || isDb
                 ? ''
                 : html`<div class="field">
-                      <label>Installation des dépendances ${tip('Lancée s’il y a un package.json. Laissez vide pour la désactiver.')}</label>
+                      <label>Installation des dépendances ${tip(isPy ? 'Lancée s’il y a un requirements.txt, dans l’environnement virtuel du bot (.venv, créé au besoin). Laissez vide pour la désactiver.' : 'Lancée s’il y a un package.json. Laissez vide pour la désactiver.')}</label>
                       <input type="text" name="installCommand" class="mono" value="${f.installCommand}" spellcheck="false" />
                     </div>
                     <div class="field">
                       <label>Commande de build <span class="faint">(optionnel)</span></label>
-                      <input type="text" name="buildCommand" class="mono" value="${f.buildCommand}" placeholder="npm run build" spellcheck="false" />
+                      <input type="text" name="buildCommand" class="mono" value="${f.buildCommand}" placeholder="${isPy ? '' : 'npm run build'}" spellcheck="false" />
                     </div>`}
               ${isStatic
                 ? html`<div class="field">
@@ -381,7 +405,8 @@ export function renderNewApp(view) {
     if (id !== f.type) {
       keep();
       f.type = id;
-      if (!f.startTouched) f.startCommand = defaultStart(f.type);
+      if (!f.startTouched) f.startCommand = defaultStart(f.type, f.lang);
+      if (!f.installTouched) f.installCommand = defaultInstall(f.type, f.lang);
       render();
       loadVersions();
     } else closeTypes();
@@ -409,6 +434,15 @@ export function renderNewApp(view) {
       f.port = '';
       render();
       loadVersions();
+      return;
+    }
+    const lang = e.target.closest('[data-lang]');
+    if (lang && lang.dataset.lang !== f.lang) {
+      keep();
+      f.lang = lang.dataset.lang;
+      if (!f.startTouched) f.startCommand = defaultStart(f.type, f.lang);
+      if (!f.installTouched) f.installCommand = defaultInstall(f.type, f.lang);
+      render();
       return;
     }
     const engine = e.target.closest('[data-engine]');
@@ -466,6 +500,7 @@ export function renderNewApp(view) {
     if (!name || name === 'type' || !(name in f) || name === 'mc' || name === 'fivem' || name === 'game') return;
     f[name] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
     if (name === 'startCommand') f.startTouched = true;
+    if (name === 'installCommand') f.installTouched = true;
   });
 
   root.addEventListener('submit', async (e) => {
@@ -553,13 +588,14 @@ export function renderNewApp(view) {
       if (f.type !== 'static') body.startCommand = f.startCommand;
       if (f.type === 'static') Object.assign(body, { staticDir: f.staticDir, spa: f.spa });
       if (f.type !== 'bot') Object.assign(body, { port: f.port || null, domains: f.domains });
+      if (f.type === 'bot') body.lang = f.lang;
     }
 
     button.disabled = true;
     // écran flouté pendant la création ; il disparaît une fois l'application ouverte
     const labels = ['Création de l’application', 'Ouverture de l’application'];
     const screen = openOverlay('Création de l’application');
-    const typeLabel = isGame ? `Serveur ${GAMES.find((g) => g.id === f.game)?.title || ''}` : isDb ? `Base ${ENGINES.find((d) => d.id === f.db.engine)?.title || ''}` : TYPES.find((t) => t.id === f.type)?.title || '';
+    const typeLabel = isGame ? `Serveur ${GAMES.find((g) => g.id === f.game)?.title || ''}` : isDb ? `Base ${ENGINES.find((d) => d.id === f.db.engine)?.title || ''}` : f.type === 'bot' ? `Bot Discord ${langOf(f.lang).title}` : TYPES.find((t) => t.id === f.type)?.title || '';
     const show = (index, percent, detail) =>
       screen.render({ title: 'Création de l’application', subtitle: html`<b>${f.name.trim()}</b> · ${typeLabel}`, percent, detail, steps: stepsAt(labels, index) });
     show(0, 25, 'Création du dossier et de la configuration…');

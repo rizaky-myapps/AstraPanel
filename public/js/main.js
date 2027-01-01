@@ -1,5 +1,5 @@
 import { api, setUnauthorizedHandler } from './api.js';
-import { $, Safe, groupApps, html, icon, initTooltips, setHTML, statusOf, tip, toast } from './ui.js';
+import { $, Safe, groupApps, groupByOwner, html, icon, initTooltips, ownerAvatar, ownerName, setHTML, statusOf, tip, toast } from './ui.js';
 import { makeSortable } from './sortable.js';
 import { renderLogin } from './pages/login.js';
 import { startUpdateWatch, stopUpdateWatch } from './update-overlay.js';
@@ -187,23 +187,59 @@ function renderShell() {
   });
 }
 
-// Liste des applications, rangées par catégorie (bots, sites, serveurs) puis dans l'ordre choisi par glisser-déposer
+// Dossiers de la liste des applications fermés par ce compte (gardés dans ce navigateur)
+const closedKey = () => `astra.sideClosed.${state.user?.id || ''}`;
+function closedFolders() {
+  try {
+    const list = JSON.parse(localStorage.getItem(closedKey()) || '[]');
+    return new Set(Array.isArray(list) ? list : []);
+  } catch {
+    return new Set();
+  }
+}
+function setFolderClosed(id, closed) {
+  const set = closedFolders();
+  if (closed === set.has(id)) return;
+  if (closed) set.add(id);
+  else set.delete(id);
+  try {
+    localStorage.setItem(closedKey(), JSON.stringify([...set]));
+  } catch {
+    // stockage du navigateur indisponible : le dossier se rouvrira au prochain chargement
+  }
+}
+
+// Liste des applications : un dossier par créateur (le compte connecté d'abord), puis par catégorie (bots, sites,
+// serveurs…) avec leur nombre, puis dans l'ordre choisi par glisser-déposer
 function sideAppsHTML(activeId) {
   if (!state.apps.length) {
     return html`<div class="side-empty faint">${isAdmin() ? 'Aucune application' : 'Aucune application pour l’instant : créez-en une, ou demandez à un administrateur de vous donner accès.'}</div>`;
   }
-  return html`${groupApps(sortedApps()).map(
-    ({ group, apps }) => html`<section class="side-group" aria-label="${group.label}">
-      <div class="side-group-title">${icon(group.icon)}<span>${group.label}</span><span class="side-group-count">${apps.length}</span></div>
-      <div class="side-group-list sort-list">
-        ${apps.map((app) => {
-          const s = statusOf(app);
-          return html`<a class="side-app ${app.id === activeId ? 'active' : ''}" data-id="${app.id}" data-group="${group.id}" href="/apps/${app.id}" draggable="false" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-            ><span class="dot ${s.cls}"></span><span class="truncate">${app.name}</span></a
-          >`;
-        })}
+  const closed = closedFolders();
+  return html`${groupByOwner(sortedApps(), state.user).map(
+    (folder) => html`<details class="side-owner" data-owner="${folder.id}" ${closed.has(folder.id) ? '' : 'open'}>
+      <summary class="side-owner-head" title="Applications de ${ownerName(folder.owner)}">
+        ${ownerAvatar(folder.owner, 'xs')}
+        <span class="side-owner-name truncate">${ownerName(folder.owner)}</span>${folder.id && folder.id === state.user?.id ? html`<span class="side-owner-me">vous</span>` : ''}
+        <span class="side-group-count">${folder.apps.length}</span>
+        <span class="side-owner-caret">${icon('chevronDown')}</span>
+      </summary>
+      <div class="side-owner-body">
+        ${groupApps(folder.apps).map(
+          ({ group, apps }) => html`<section class="side-group" aria-label="${group.label} de ${ownerName(folder.owner)}">
+            <div class="side-group-title">${icon(group.icon)}<span>${group.label}</span><span class="side-group-count">${apps.length}</span></div>
+            <div class="side-group-list sort-list">
+              ${apps.map((app) => {
+                const s = statusOf(app);
+                return html`<a class="side-app ${app.id === activeId ? 'active' : ''}" data-id="${app.id}" data-group="${group.id}" href="/apps/${app.id}" draggable="false" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                  ><span class="dot ${s.cls}"></span><span class="truncate">${app.name}</span></a
+                >`;
+              })}
+            </div>
+          </section>`,
+        )}
       </div>
-    </section>`,
+    </details>`,
   )}`;
 }
 
@@ -214,6 +250,14 @@ function renderSidebarApps() {
   if (!box) return;
   if (sideSort?.box !== box) {
     sideSort = { box, ...makeSortable(box, { item: '.side-app', onSort: (ids) => saveAppOrder(ids).catch((err) => toast(err.message, 'err')) }) };
+    // dossier ouvert ou fermé : retenu pour ce compte (l'événement « toggle » ne remonte pas : écoute en capture)
+    box.addEventListener(
+      'toggle',
+      (e) => {
+        if (e.target.matches?.('.side-owner')) setFolderClosed(e.target.dataset.owner, !e.target.open);
+      },
+      true,
+    );
   }
   if (sideSort.busy()) return; // pas pendant un glissement
   const content = String(sideAppsHTML($('#view')?.dataset.app));

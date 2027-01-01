@@ -35,6 +35,7 @@ import {
   tip,
   toast,
   toggle,
+  typeLabel,
   withBusy,
 } from '../ui.js';
 import { navigate, refreshRoute } from '../router.js';
@@ -150,7 +151,7 @@ function renderHeader(el, app) {
   const active = running || rt.status === 'restarting' || rt.status === 'stopping';
   const busy = Boolean(rt.busy);
   // indicateurs façon barre d'état, comme sur le tableau de bord
-  const pills = [html`<span class="desk-pill">${icon(type.icon)} ${type.label}</span>`];
+  const pills = [html`<span class="desk-pill">${icon(type.icon)} ${typeLabel(app)}</span>`];
   if (app.type === 'minecraft' && app.mcInstalled) pills.push(html`<span class="desk-pill">${icon('box')} ${app.mcInstalled.flavor === 'forge' ? `Forge ${app.mcInstalled.build} ·` : FLAVOR_LABELS[app.mcInstalled.flavor] || ''} ${app.mcInstalled.version}</span>`);
   if (app.type === 'fivem' && app.fivemInstalled) pills.push(html`<span class="desk-pill">${icon('box')} FXServer ${app.fivemInstalled.build}${app.fivem?.mode === 'txadmin' ? ' · txAdmin' : ''}</span>`);
   if (isDatabase(app.type) && app.dbInstalled) pills.push(html`<span class="desk-pill">${icon('box')} ${DB_ENGINES[app.type]} ${app.dbInstalled.version}</span>`);
@@ -993,8 +994,16 @@ function readOnly(el) {
   if (head && !head.querySelector('.ro-badge')) head.insertAdjacentHTML('beforeend', String(html`<span class="spacer"></span><span class="badge plain ro-badge">${icon('lock')} Lecture seule</span>`));
 }
 
+// bot : commandes proposées par langage (remplacées au changement de langage si elles n'ont pas été modifiées)
+const BOT_LANGS = {
+  node: { label: 'Node.js', start: 'npm start', install: 'npm install' },
+  python: { label: 'Python', start: 'python3 main.py', install: 'pip install -r requirements.txt' },
+};
+
 function otherSettings(el, page, app) {
   const isStatic = app.type === 'static';
+  const isBot = app.type === 'bot';
+  const lang = app.lang === 'python' ? 'python' : 'node';
   const hasPort = app.type !== 'bot';
   setHTML(
     el,
@@ -1002,7 +1011,15 @@ function otherSettings(el, page, app) {
       <form class="card" id="settings-form">
         <div class="card-header"><h2>${icon('sliders')} Configuration ${tip(html`Les changements de commande ou de port s'appliquent au prochain redémarrage.<br />Dossier sur la machine : <code>${app.dir}</code>`)}</h2></div>
         <div class="card-body form-grid">
-          <div class="field full"><label>Nom</label><input type="text" name="name" value="${app.name}" maxlength="60" /></div>
+          <div class="field ${isBot ? '' : 'full'}"><label>Nom</label><input type="text" name="name" value="${app.name}" maxlength="60" /></div>
+          ${isBot
+            ? html`<div class="field">
+                <label for="set-lang">Langage ${tip('Python : les dépendances de requirements.txt sont installées par pip dans l’environnement virtuel du bot (.venv), où python3 et pip sont ceux du bot. Changer de langage remplace les commandes par défaut ; « Installer les dépendances » (onglet Déploiement) prépare ensuite le bot.')}</label>
+                <select id="set-lang" name="lang">
+                  ${Object.entries(BOT_LANGS).map(([id, l]) => html`<option value="${id}" ${id === lang ? 'selected' : ''}>${l.label}</option>`)}
+                </select>
+              </div>`
+            : ''}
           ${isStatic
             ? ''
             : html`<div class="field full">
@@ -1052,6 +1069,16 @@ function otherSettings(el, page, app) {
   );
 
   mountDomainPicker($('.domain-picker', el));
+  // bot : changement de langage, commandes par défaut du nouveau langage (sauf si elles ont été personnalisées)
+  let shownLang = lang;
+  $('#set-lang', el)?.addEventListener('change', (e) => {
+    const form = e.target.form;
+    const from = BOT_LANGS[shownLang];
+    const to = BOT_LANGS[e.target.value];
+    if (form.startCommand.value.trim() === from.start) form.startCommand.value = to.start;
+    if (form.installCommand.value.trim() === from.install) form.installCommand.value = to.install;
+    shownLang = e.target.value;
+  });
   $('#settings-form', el).addEventListener('submit', (e) => {
     e.preventDefault();
     const form = e.target;
@@ -1059,6 +1086,7 @@ function otherSettings(el, page, app) {
     if (!commitPendingDomains(form)) return;
     const values = Object.fromEntries(new FormData(form));
     const body = {
+      ...(isBot ? { lang: values.lang } : {}),
       name: values.name,
       installCommand: values.installCommand,
       buildCommand: values.buildCommand,
@@ -1685,7 +1713,7 @@ function wireDelete(el, app) {
 
 // ---- Utilisateurs de l'application ---------------------------------------------------
 // Le créateur est toujours en tête de liste et ne peut pas être retiré. Les administrateurs voient toutes les
-// applications : ils n'apparaissent pas dans la liste (sauf s'ils ont créé l'application).
+// applications : ils n'apparaissent pas dans la liste (sauf s'ils ont créé l'application). Seuls eux la modifient.
 async function usersTab(el, page, app) {
   let info = await api.get(`/apps/${app.id}/members`);
   if (!page.active) return;
@@ -1703,7 +1731,7 @@ async function usersTab(el, page, app) {
           <h2>${icon('users')} Utilisateurs de l'application ${tip(
             html`Ces comptes voient l'application. Leurs droits (console, démarrage, fichiers, variables, déploiement, paramètres, statistiques) se règlent un par un avec « Droits » ; un nouveau membre les a tous.
               Le créateur a tous les droits et ne peut pas être retiré. Les administrateurs ont accès à toutes les applications et n'apparaissent pas dans cette liste.
-              ${canManage ? '' : html`<br /><br />Seuls le créateur de l'application et les administrateurs peuvent modifier cette liste.`}`,
+              ${canManage ? '' : html`<br /><br />Seuls les administrateurs peuvent modifier cette liste : demandez-leur de donner l'accès à quelqu'un.`}`,
           )}</h2>
           <span class="spacer"></span>
           <span class="badge plain">${1 + members.length} compte${members.length ? 's' : ''}</span>

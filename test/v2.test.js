@@ -674,18 +674,35 @@ test('accès par application : créateur figé, membres, administrateurs', async
     assert.equal((await ctx.request(method, url)).status, 404, `${method} ${url}`);
   }
 
-  // alice crée B : elle en est la créatrice, et peut donner l'accès à bob (pas à un admin)
+  // alice crée B : elle en est la créatrice, mais ne peut pas y ajouter d'autres comptes (administrateurs seulement)
   const appB = (await ctx.request('POST', '/api/apps', { body: { name: 'B', type: 'static', source: 'empty' } })).data.app.id;
   assert.deepEqual(await names(), ['B']);
   let m = (await ctx.request('GET', `/api/apps/${appB}/members`)).data;
   assert.equal(m.owner.username, 'alice');
-  assert.equal(m.canManage, true);
+  assert.equal(m.canManage, false);
   assert.deepEqual(m.members, []);
-  assert.deepEqual(m.candidates.map((c) => c.username), ['bob']); // ni elle-même, ni les administrateurs
+  assert.deepEqual(m.candidates, []);
+  let res = await ctx.request('POST', `/api/apps/${appB}/members`, { body: { userId: ids.bob } });
+  assert.equal(res.status, 403);
+  assert.match(res.data.error, /administrateurs/);
+  const appBData = (await ctx.request('GET', `/api/apps/${appB}`)).data;
+  assert.equal(appBData.access.manage, false);
+  assert.equal(appBData.access.perms.settings, true); // créatrice : tous les droits sur son application
+
+  // un administrateur donne l'accès à bob (pas à un admin) ; le créateur reste figé
+  await as('admin');
+  m = (await ctx.request('GET', `/api/apps/${appB}/members`)).data;
+  assert.equal(m.canManage, true);
+  assert.deepEqual(m.candidates.map((c) => c.username), ['bob']); // ni la créatrice, ni les administrateurs
   m = (await ctx.request('POST', `/api/apps/${appB}/members`, { body: { userId: ids.bob } })).data;
   assert.deepEqual(m.members.map((u) => u.username), ['bob']);
   assert.equal((await ctx.request('POST', `/api/apps/${appB}/members`, { body: { userId: ids.carol } })).status, 400);
   assert.equal((await ctx.request('DELETE', `/api/apps/${appB}/members/${ids.alice}`)).status, 400); // créateur figé
+
+  // alice, créatrice, ne règle pas les droits de bob et ne peut pas le retirer
+  await as('alice');
+  assert.equal((await ctx.request('PATCH', `/api/apps/${appB}/members/${ids.bob}`, { body: { perms: { files: false } } })).status, 403);
+  assert.equal((await ctx.request('DELETE', `/api/apps/${appB}/members/${ids.bob}`)).status, 403);
 
   // bob, membre : il voit et modifie B, mais ne gère pas la liste
   await as('bob');
@@ -704,6 +721,9 @@ test('accès par application : créateur figé, membres, administrateurs', async
   for (const url of [`/api/apps/${appA}`, `/api/apps/${appA}/files?path=`, `/api/apps/${appA}/logs/download`]) {
     assert.equal((await ctx.request('GET', url)).status, 200, url); // les routes testées plus haut existent bien
   }
+  // chaque application indique son créateur (dossiers par compte dans l'interface)
+  const owners = Object.fromEntries((await ctx.request('GET', '/api/apps')).data.map((a) => [a.name, a.owner?.username]));
+  assert.deepEqual(owners, { A: 'admin', B: 'alice' });
   m = (await ctx.request('GET', `/api/apps/${appA}/members`)).data;
   assert.equal(m.owner.username, 'admin'); // l'admin créateur reste affiché
   assert.deepEqual(m.candidates.map((c) => c.username), ['alice', 'bob']);
@@ -719,6 +739,8 @@ test('accès par application : créateur figé, membres, administrateurs', async
   m = (await ctx.request('GET', `/api/apps/${appB}/members`)).data;
   assert.deepEqual(m.members, []);
   assert.equal(m.owner.deleted, true);
+  const orphan = (await ctx.request('GET', `/api/apps/${appB}`)).data.owner;
+  assert.deepEqual(orphan, { id: ids.alice, username: null, deleted: true });
 });
 
 test('accès par application : les applis existantes sont attribuées au premier administrateur', () => {

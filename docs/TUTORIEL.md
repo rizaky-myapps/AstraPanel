@@ -252,8 +252,26 @@ d'écran :
   plus lourd au plus léger** et trouver ce qui prend de la place (les `node_modules`, les journaux, une vieille
   archive…). Voir aussi [Disques de données](#disques-de-données--formater-monter-y-mettre-des-applications).
 
-Vos applications sont aussi listées dans le **panneau latéral**, sous **Tableau de bord** et **Paramètres**, rangées par
-catégorie : **Bots**, **Sites** (Node.js et statiques), **Serveurs** (Minecraft, FiveM) et **NAS**. Pour changer l'ordre, **glissez** une
+Vos applications sont aussi listées dans le **panneau latéral**, sous **Tableau de bord** et **Paramètres**, rangées
+dans un **dossier par utilisateur** (celui qui a créé l'application : le vôtre, marqué « vous », d'abord, puis les
+autres comptes par ordre alphabétique), puis par catégorie avec leur nombre : **Bots**, **Sites** (Node.js et
+statiques), **Serveurs** (Minecraft, FiveM), **Bases de données** et **NAS**. Par exemple :
+
+```
+Pseudo1
+  Bots 1
+    Nom de l'application
+Pseudo2
+  Bots 2
+    Nom de l'application
+    Nom de l'application
+```
+
+Cliquez sur le nom d'un utilisateur pour fermer ou rouvrir son dossier (retenu dans ce navigateur). Un administrateur,
+qui voit toutes les applications, retrouve ainsi celles de chaque compte ; un utilisateur voit son dossier et ceux des
+comptes qui lui ont donné accès à une application. Sur le tableau de bord, les tuiles sont aussi regroupées par
+utilisateur dès que plusieurs comptes sont représentés, et la recherche (**Ctrl + K**) trouve une application par le
+pseudo de son créateur. Pour changer l'ordre, **glissez** une
 application à la place voulue dans sa catégorie (sur téléphone : **appui long**, puis glissez ; au clavier : **Alt + ↑ / ↓**
 sur l'application sélectionnée ; **Échap** pendant le glissement annule). Les tuiles du tableau de bord suivent le même
 ordre et se déplacent de la même façon. L'ordre est enregistré avec votre compte : chacun range ses applications comme il
@@ -338,10 +356,16 @@ s'affiche dans sa console.
 1. Dans AstraPanel, cliquez sur le **+** à côté de **Applications** dans le panneau latéral (ou sur la tuile **Ajouter**
    du tableau de bord) : la page **Nouvelle application** s'ouvre.
 2. Tout en haut, donnez-lui un **nom**, puis choisissez **Bot Discord** dans le menu **Type d'application**.
-3. **Commande de démarrage** : la commande que vous tapez d'habitude, par exemple `node index.js` ou `npm start`
-   (`node index.js` consomme un peu moins de mémoire).
-4. Cliquez sur **Créer l'application**. Un écran d'attente s'affiche un court instant, puis l'application s'ouvre sur
+3. **Langage** : **Node.js** (discord.js, dépendances dans `package.json`) ou **Python** (discord.py, nextcord…,
+   dépendances dans `requirements.txt`). Les commandes proposées changent avec le langage.
+4. **Commande de démarrage** : la commande que vous tapez d'habitude, par exemple `node index.js` ou `npm start`
+   (`node index.js` consomme un peu moins de mémoire) ; en Python, `python3 main.py` (ou `python3 bot.py` si votre
+   fichier principal s'appelle ainsi).
+5. Cliquez sur **Créer l'application**. Un écran d'attente s'affiche un court instant, puis l'application s'ouvre sur
    son onglet **Fichiers** : son dossier est vide, prêt à recevoir votre code.
+
+Le langage se change plus tard dans l'onglet **Paramètres** (menu **Langage**) : les commandes par défaut sont alors
+remplacées par celles du nouveau langage, sauf si vous les aviez modifiées.
 
 ### 7.3 Ajouter le code du bot
 
@@ -355,10 +379,30 @@ s'affiche dans sa console.
 
 Le panel lance `npm install` à chaque déploiement : les dépendances sont toujours à jour.
 
+**Bot en Python.** Chaque bot Python a son propre **environnement virtuel**, le dossier `.venv` dans son dossier :
+à chaque déploiement (ou avec **Installer les dépendances**), le panel le crée s'il manque, puis lance
+`pip install -r requirements.txt` dedans. Dans ce bot, `python3` et `pip` sont ceux du `.venv` (dans la console comme
+dans ses commandes), les `print()` s'affichent tout de suite dans la console, et deux bots ne se gênent jamais avec
+leurs versions de paquets. Mettez donc vos dépendances dans un fichier `requirements.txt` à la racine, par exemple :
+
+```
+discord.py
+python-dotenv
+```
+
+Sans `requirements.txt`, l'installation est ignorée (le bot utilise le Python de la machine). Si le fichier existe
+mais que les dépendances n'ont jamais été installées, la console le rappelle au démarrage. Python 3, `venv` et `pip`
+sont installés par l'installeur (et à chaque mise à jour du panel) ; sur une machine où ils manqueraient :
+
+```bash
+sudo apt install -y python3 python3-venv python3-pip
+```
+
 ### 7.4 Ajouter le token et démarrer
 
 1. Onglet **Variables** : ajoutez la variable `DISCORD_TOKEN` et collez votre token comme valeur, puis
-   **Enregistrer**. Dans votre code, lisez-la avec `process.env.DISCORD_TOKEN`. Si votre projet utilise un fichier
+   **Enregistrer**. Dans votre code, lisez-la avec `process.env.DISCORD_TOKEN` (en Python :
+   `os.environ["DISCORD_TOKEN"]`). Si votre projet utilise un fichier
    `.env` avec le paquet `dotenv`, collez son contenu en **Mode texte (.env)** : les variables définies dans le panel
    sont prioritaires.
 2. Cliquez sur **Démarrer** : la **Console** affiche les messages de votre bot, qui se connecte à Discord. 🎉
@@ -959,14 +1003,16 @@ passe. Sur un panel installé avant la version 1.6.4, le plus ancien administrat
 Par défaut, un compte peut tout créer, sans limite, comme avant les permissions.
 
 **Qui voit quelle application ?** Chaque application a un onglet **Utilisateurs** : la liste des comptes qui peuvent la
-voir. Le bouton **Droits** d'un membre (créateur et administrateurs) règle ce qu'il peut faire, droit par droit :
+voir. Le bouton **Droits** d'un membre (administrateurs seulement) règle ce qu'il peut faire, droit par droit :
 **Voir la console**, **Démarrer et arrêter**, **Gérer les fichiers** (aussi par SFTP et lecteur réseau), **Gérer les
 variables**, **Déployer**, **Modifier les paramètres** et **Voir les statistiques**. Un nouveau membre les a tous ;
 chaque changement est enregistré aussitôt, et les onglets qu'il n'a pas le droit d'utiliser lui sont masqués.
 
-- Celui qui **crée** l'application est inscrit en tête de liste, avec un cadenas : il ne peut pas en être retiré.
-- Le créateur et les administrateurs ajoutent d'autres comptes avec **Donner l'accès**, et les retirent avec
-  **Retirer**. Les autres membres voient la liste sans pouvoir la modifier.
+- Celui qui **crée** l'application est inscrit en tête de liste, avec un cadenas : il ne peut pas en être retiré, et il
+  a tous les droits sur elle.
+- Seuls les **administrateurs** ajoutent d'autres comptes avec **Donner l'accès**, et les retirent avec **Retirer** :
+  le créateur et les membres voient la liste sans pouvoir la modifier (un utilisateur ne peut pas partager son
+  application lui-même, il le demande à un administrateur).
 - Les **administrateurs** voient toutes les applications : ils n'apparaissent donc pas dans les listes (sauf pour les
   applications qu'ils ont créées).
 - Un utilisateur ne voit ni les applications des autres, ni leur nom, tant qu'on ne lui a pas donné accès.
@@ -1177,6 +1223,15 @@ Regardez la console : votre code doit utiliser `process.env.PORT`.
 **`npm install` échoue.** Lisez le message d'erreur dans la console. Une erreur `node-gyp` signifie qu'un module doit
 être compilé : l'installateur a déjà ajouté les outils nécessaires, mais certains modules demandent des
 bibliothèques supplémentaires (le nom est indiqué dans l'erreur, à installer avec `sudo apt install`).
+
+**« main.py introuvable dans le dossier de l'application » (bot Python).** Le fichier lancé par la commande de
+démarrage n'existe pas encore (code pas encore ajouté) ou porte un autre nom : ajoutez votre code, ou changez la
+commande dans l'onglet **Paramètres** (par exemple `python3 bot.py`).
+
+**`ModuleNotFoundError: No module named 'discord'` (bot Python).** Les dépendances ne sont pas installées :
+vérifiez que `requirements.txt` les liste, puis cliquez sur **Installer les dépendances** (onglet **Déploiement**).
+Si la création de l'environnement virtuel échoue (« ensurepip is not available »), installez `python3-venv` :
+`sudo apt install -y python3-venv`.
 
 **Le bot affiche « Token invalide ».** Régénérez le token dans le portail développeur Discord (onglet Bot →
 Reset Token) et mettez-le à jour dans l'onglet **Variables**, puis **Enregistrer et redémarrer**.

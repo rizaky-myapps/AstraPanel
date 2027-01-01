@@ -47,6 +47,7 @@ import {
 } from './database.js';
 import { APP_PERMS, accountPerms, fullAppPerms } from '../perms.js';
 import { baseEnv, killGroup, pipeOutput, runCommand, runShell } from './process.js';
+import { PY_INSTALL, PY_MISSING, PY_START, VENV_DIR, cleanLang, ensureVenv, hasVenv, isPython, pythonEnv, startScript, which } from './python.js';
 import { listMounts } from '../storage.js';
 import { ASTRA_DIR, dataMountRoots } from '../disks.js';
 
@@ -416,6 +417,8 @@ export class AppManager {
     return {
       ...rest,
       dir: this.dir(app),
+      // créateur : l'interface range les applications dans un dossier par compte
+      owner: this.ownerView(app),
       // droits du compte qui demande (l'interface masque ce qu'il ne peut pas faire)
       ...(user ? { access: { perms: this.permsFor(user, app), manage: this.canManageMembers(user, app) } } : {}),
       runtime: {
@@ -434,22 +437,30 @@ export class AppManager {
     };
   }
 
+  ownerView(app) {
+    if (!app.ownerId) return null;
+    const owner = this.store.data.users.find((u) => u.id === app.ownerId);
+    return owner ? { id: owner.id, username: owner.username, avatar: owner.avatar?.v || null } : { id: app.ownerId, username: null, deleted: true };
+  }
+
   // --- Accès ----------------------------------------------------------------
   // Un administrateur voit toutes les applis ; un utilisateur, celles qu'il a créées ou dont il est membre.
   canAccess(user, app) {
     return Boolean(user && app && (user.role === 'admin' || app.ownerId === user.id || app.members.includes(user.id)));
   }
 
-  // Seuls le créateur et les administrateurs gèrent la liste des utilisateurs d'une appli.
+  // Seuls les administrateurs gèrent la liste des utilisateurs d'une appli (le créateur ne peut pas y ajouter d'autres
+  // comptes).
   canManageMembers(user, app) {
-    return Boolean(user && app && (user.role === 'admin' || app.ownerId === user.id));
+    return Boolean(user && app && user.role === 'admin');
   }
 
-  // Droits d'un compte sur une application : tout pour un administrateur et le créateur ; pour un membre, ceux que le
-  // créateur lui a laissés (tous par défaut). Un NAS n'a ni console, ni démarrage, ni variables, ni déploiement.
+  // Droits d'un compte sur une application : tout pour un administrateur et le créateur ; pour un membre, ceux qu'un
+  // administrateur lui a laissés (tous par défaut). Un NAS n'a ni console, ni démarrage, ni variables, ni déploiement.
   permsFor(user, app) {
     if (!this.canAccess(user, app)) return null;
-    const perms = this.canManageMembers(user, app) ? fullAppPerms() : { ...fullAppPerms(), ...(app.memberPerms?.[user.id] || {}) };
+    const full = user.role === 'admin' || app.ownerId === user.id;
+    const perms = full ? fullAppPerms() : { ...fullAppPerms(), ...(app.memberPerms?.[user.id] || {}) };
     if (!hasProcess(app.type)) for (const key of ['console', 'control', 'env', 'deploy']) perms[key] = false;
     return perms;
   }
@@ -461,13 +472,13 @@ export class AppManager {
   assertPerm(user, app, perm) {
     if (this.can(user, app, perm)) return;
     if (!hasProcess(app.type) && ['console', 'control', 'env', 'deploy'].includes(perm)) throw new HttpError(400, 'Un NAS n’a ni console, ni démarrage, ni variables, ni déploiement');
-    throw new HttpError(403, `Vous n’avez pas le droit « ${APP_PERMS[perm]} » sur cette application : demandez-le à son créateur`);
+    throw new HttpError(403, `Vous n’avez pas le droit « ${APP_PERMS[perm]} » sur cette application : demandez-le à un administrateur`);
   }
 
-  // Droits d'un membre, réglés par le créateur ou un administrateur (onglet Utilisateurs de l'application)
+  // Droits d'un membre, réglés par un administrateur (onglet Utilisateurs de l'application)
   setMemberPerms(user, id, userId, input) {
     const app = this.getFor(user, id);
-    if (!this.canManageMembers(user, app)) throw new HttpError(403, 'Seuls le créateur de l’application et les administrateurs gèrent ses utilisateurs');
+    if (!this.canManageMembers(user, app)) throw new HttpError(403, 'Seuls les administrateurs gèrent les utilisateurs d’une application');
     if (!app.members.includes(userId)) throw new HttpError(404, 'Ce compte n’est pas membre de l’application');
     const current = { ...fullAppPerms(), ...(app.memberPerms?.[userId] || {}) };
     for (const key of Object.keys(APP_PERMS)) if (key in (input || {})) current[key] = input[key] === true;
@@ -558,7 +569,7 @@ export class AppManager {
 
   addMember(user, id, userId) {
     const app = this.getFor(user, id);
-    if (!this.canManageMembers(user, app)) throw new HttpError(403, 'Seuls le créateur de l’application et les administrateurs gèrent ses utilisateurs');
+    if (!this.canManageMembers(user, app)) throw new HttpError(403, 'Seuls les administrateurs gèrent les utilisateurs d’une application');
     const target = this.store.data.users.find((u) => u.id === userId);
     if (!target) throw new HttpError(404, 'Utilisateur introuvable');
     if (target.role === 'admin') throw new HttpError(400, 'Les administrateurs ont déjà accès à toutes les applications');
@@ -573,7 +584,7 @@ export class AppManager {
 
   removeMember(user, id, userId) {
     const app = this.getFor(user, id);
-    if (!this.canManageMembers(user, app)) throw new HttpError(403, 'Seuls le créateur de l’application et les administrateurs gèrent ses utilisateurs');
+    if (!this.canManageMembers(user, app)) throw new HttpError(403, 'Seuls les administrateurs gèrent les utilisateurs d’une application');
     if (userId === app.ownerId) throw new HttpError(400, 'Le créateur de l’application ne peut pas être retiré de la liste');
     if (app.members.includes(userId)) {
       app.members = app.members.filter((m) => m !== userId);
@@ -841,6 +852,8 @@ export class AppManager {
     for (const key of ['startCommand', 'installCommand', 'buildCommand']) {
       if (key in input) app[key] = str(input[key], 1000, key);
     }
+    // bot : Node.js (par défaut) ou Python
+    if ('lang' in input && app.type === 'bot') app.lang = cleanLang(input.lang);
     if ((app.type === 'bot' || app.type === 'node') && !app.startCommand) throw new HttpError(400, 'La commande de démarrage est obligatoire');
     if ('mc' in input && app.type === 'minecraft') app.mc = cleanMinecraft(input.mc || {}, app.mc);
     if ('fivem' in input && app.type === 'fivem') app.fivem = cleanFivem(input.fivem || {}, app.fivem);
@@ -889,12 +902,14 @@ export class AppManager {
     const database = isDatabase(type);
     if ((game || nas || database) && source !== 'empty') throw new HttpError(400, game ? 'Un serveur de jeu se crée sans code source : le panel télécharge le serveur' : database ? 'Une base de données se crée vide : le panel télécharge le serveur' : 'Un NAS se crée vide');
     if (type === 'fivem' && !fivemSupported()) throw new HttpError(400, 'FiveM ne fonctionne que sur un processeur x86-64 (PC) : FXServer n’existe pas pour ARM (Raspberry Pi)');
+    const python = type === 'bot' && cleanLang(input.lang) === 'python';
+    if (python && source === 'template') throw new HttpError(400, 'Pas de modèle pour un bot Python : créez-le vide, puis ajoutez votre code');
     const app = {
       id: this.makeId(name),
       name,
       type,
-      startCommand: source === 'template' ? TEMPLATES[type].startCommand : type === 'static' || game || nas || database ? '' : 'npm start',
-      installCommand: game || nas || database ? '' : 'npm install',
+      startCommand: source === 'template' ? TEMPLATES[type].startCommand : python ? PY_START : type === 'static' || game || nas || database ? '' : 'npm start',
+      installCommand: game || nas || database ? '' : python ? PY_INSTALL : 'npm install',
       buildCommand: '',
       staticDir: '.',
       spa: false,
@@ -1033,7 +1048,8 @@ export class AppManager {
       ...(app.extraPorts?.length ? { ASTRA_EXTRA_PORTS: app.extraPorts.map((x) => x.port).join(',') } : {}),
     };
     if (app.port) env.PORT = String(app.port);
-    return env;
+    // bot Python : python3 et pip de son environnement virtuel (.venv)
+    return isPython(app) ? pythonEnv(this.dir(app), env) : env;
   }
 
   // --- Ports -----------------------------------------------------------------
@@ -1210,6 +1226,23 @@ export class AppManager {
         await this.prepareDb(app);
       } catch (err) {
         return refuse(`Impossible de préparer ${label} : ${err.message}`, 'Vérifiez le disque de la base, puis redémarrez-la.');
+      }
+    }
+    if (isPython(app)) {
+      const dir = this.dir(app);
+      if (/^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:python|pip)/.test(app.startCommand) && !hasVenv(dir) && !which('python3', baseEnv().PATH)) {
+        return refuse('Python 3 n’est pas installé sur la machine', PY_MISSING);
+      }
+      const script = startScript(app.startCommand);
+      if (script && !existsSync(path.resolve(dir, script))) {
+        return refuse(
+          `${script} introuvable dans le dossier de l’application`,
+          'Ajoutez votre code (onglet Fichiers, ou dépôt Git / archive dans l’onglet Déploiement), ou changez la commande de démarrage dans l’onglet Paramètres (par exemple python3 bot.py).',
+        );
+      }
+      // dépendances jamais installées : le bot s'arrêterait sur « ModuleNotFoundError »
+      if (app.installCommand && existsSync(path.join(dir, 'requirements.txt')) && !hasVenv(dir)) {
+        this.logsFor(app.id).system(`⚠ requirements.txt présent mais dépendances pas encore installées (pas de ${VENV_DIR}) : lancez « Installer les dépendances » dans l’onglet Déploiement`);
       }
     }
     if (app.type !== 'static' && this.packageManagerWithoutPackage(app, app.startCommand)) {
@@ -1964,6 +1997,7 @@ export class AppManager {
       if (explicit) log.system('Aucune commande d’installation configurée');
       return;
     }
+    if (isPython(app)) return this.pyInstall(app, log);
     if (!existsSync(path.join(this.dir(app), 'package.json'))) {
       log.system('Pas de package.json : installation des dépendances ignorée');
       return;
@@ -1971,6 +2005,18 @@ export class AppManager {
     log.system(`$ ${app.installCommand}`);
     const env = this.appEnv(app, { npm_config_fund: 'false', npm_config_audit: 'false' });
     await runShell(app.installCommand, this.taskOptions(app, log, 'Installation', env));
+  }
+
+  // Bot Python : environnement virtuel (.venv) créé au besoin, puis la commande d'installation (pip de ce .venv)
+  async pyInstall(app, log) {
+    const dir = this.dir(app);
+    if (/requirements\.txt/.test(app.installCommand) && !existsSync(path.join(dir, 'requirements.txt'))) {
+      log.system('Pas de requirements.txt : installation des dépendances ignorée');
+      return;
+    }
+    await ensureVenv(dir, baseEnv(), this.taskOptions(app, log, 'Environnement virtuel', baseEnv()));
+    log.system(`$ ${app.installCommand}`);
+    await runShell(app.installCommand, this.taskOptions(app, log, 'Installation', this.appEnv(app)));
   }
 
   async build(app, log, explicit) {

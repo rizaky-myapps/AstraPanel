@@ -5,7 +5,7 @@
 import { api } from './api.js';
 import { isAdmin, refreshApps, sortedApps, state } from './state.js';
 import { THEMES, applyAppearance, effectiveTheme } from './theme.js';
-import { $, TYPE_INFO, avatar, copyText, domainUrl, html, icon, isDatabase, openContextMenu, roleLabel, setHTML, statusOf, toast } from './ui.js';
+import { $, TYPE_INFO, avatar, copyText, domainUrl, html, icon, isDatabase, openContextMenu, ownerName, roleLabel, setHTML, statusOf, toast, typeLabel } from './ui.js';
 import { currentPath, navigate, refreshRoute } from './router.js';
 
 const APP_TABS = {
@@ -409,7 +409,9 @@ function searchItems() {
   const items = [];
   for (const app of sortedApps()) {
     const type = TYPE_INFO[app.type] || { icon: 'box', label: app.type };
-    items.push({ group: 'Applications', icon: type.icon, tone: app.type, title: app.name, sub: `${type.label} · ${statusOf(app).label}`, href: `/apps/${app.id}` });
+    // créateur affiché (et cherchable) pour les applications des autres comptes
+    const owner = app.owner && app.owner.id !== state.user?.id ? ` · ${ownerName(app.owner)}` : '';
+    items.push({ group: 'Applications', icon: type.icon, tone: app.type, title: app.name, sub: `${typeLabel(app)}${owner} · ${statusOf(app).label}`, href: `/apps/${app.id}` });
   }
   const page = (title, href, ic, sub = '', tone = 'accent') => items.push({ group: 'Pages', icon: ic, tone, title, sub, href });
   page('Tableau de bord', '/home', 'grid', 'Bureau');

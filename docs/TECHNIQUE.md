@@ -245,7 +245,9 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   (`console`, `control`, `files`, `env`, `deploy`, `settings`, `stats` ; tout par défaut). `server.js` vérifie le
   droit demandé par la route (`routePerm`), `PATCH /api/apps/:id` celui des champs (`fieldsPerms`) ; SFTP et
   lecteur réseau demandent `files` et `remoteFiles`. `serialize(app, user)` ajoute `access` (droits du compte) pour
-  masquer les onglets ; `memberPerms` n'est jamais renvoyé. Créateur et administrateurs : tous les droits.
+  masquer les onglets ; `memberPerms` n'est jamais renvoyé. Créateur et administrateurs : tous les droits. La liste
+  des membres (ajout, retrait, droits : `/api/apps/:id/members`) n'est modifiable que par un administrateur
+  (`canManageMembers`, 403 pour le créateur comme pour les membres).
 - NAS : statistiques de stockage (`src/nas-stats.js`) : `du -s -B1` et `du --inodes` en priorité basse toutes les
   heures, 30 jours dans `data/nas-stats.json`, espace libre par `statfs` (`GET /api/apps/:id/storage-stats`).
 - Statistiques de la machine (`/stats`, `public/js/pages/stats.js`) : points `[t, cpu, temp, mem, reçu, envoyé]`
@@ -275,11 +277,24 @@ sécurité. Pour l'installer, suivez le [README](../README.md) ; pour l'utiliser
   dans le champ sans « + » est ajouté à l'envoi du formulaire (`commitPendingDomains(form)`, mêmes vérifications que
   « + » ; refusé : erreur sous le champ, rien n'est envoyé). Champ sur une colonne (`.domain-field`), toute la largeur
   dans une carte étroite (requête de conteneur `domain-form`).
-- Liste des applications : rangée par catégorie (`APP_GROUPS` dans `public/js/ui.js` : bots, sites, serveurs), puis
-  dans l'ordre choisi par glisser-déposer (`public/js/sortable.js` : souris, appui long au toucher, Alt + flèches).
-  Cet ordre est propre à chaque compte : `prefs.appOrder` (identifiants des applications), enregistré par
-  `PATCH /api/account/preferences` ; `sortedApps()` de `public/js/state.js` l'applique partout (panneau latéral,
-  tuiles du tableau de bord, recherche).
+- Liste des applications : un dossier par créateur (`<details class="side-owner">`, `groupByOwner()` de
+  `public/js/ui.js` : le compte connecté d'abord, puis les autres par pseudo, les comptes supprimés à la fin ;
+  dossiers fermés dans `localStorage`, clé `astra.sideClosed.<id du compte>`), puis par catégorie (`APP_GROUPS` :
+  bots, sites, serveurs, bases de données, NAS) avec leur nombre, puis dans l'ordre choisi par glisser-déposer
+  (`public/js/sortable.js` : souris, appui long au toucher, Alt + flèches ; une application ne bouge que dans sa
+  catégorie de son dossier). `serialize()` ajoute `owner` (`{ id, username, avatar }`, ou `{ id, username: null,
+  deleted: true }`). Tableau de bord : une section par créateur dès qu'il y en a plusieurs ; recherche (Ctrl + K) :
+  pseudo du créateur des applications des autres comptes. L'ordre est propre à chaque compte : `prefs.appOrder`
+  (identifiants des applications), enregistré par `PATCH /api/account/preferences` ; `sortedApps()` de
+  `public/js/state.js` l'applique partout (panneau latéral, tuiles du tableau de bord, recherche).
+- Bots Python (`src/apps/python.js`) : `app.lang` (`node` par défaut, ou `python`, bots seulement, modifiable).
+  Commandes par défaut `python3 main.py` et `pip install -r requirements.txt`. Installation (`pyInstall`) : ignorée
+  si la commande cite `requirements.txt` et qu'il manque ; sinon `.venv` créé au besoin (`python3 -m venv --clear
+  .venv`, refait s'il manque `bin/python3` ou `pyvenv.cfg`), puis la commande. `appEnv()` d'un bot Python : `.venv/bin`
+  en tête du `PATH`, `VIRTUAL_ENV`, `PYTHONUNBUFFERED=1`, `PYTHONIOENCODING=utf-8`, `PIP_DISABLE_PIP_VERSION_CHECK=1`,
+  `PIP_NO_INPUT=1` (les variables de l'application passent devant). Au lancement : refus si `python3` est introuvable
+  (ni `.venv`, ni système), ou si le script de la commande (`startScript()`) n'existe pas ; avertissement si
+  `requirements.txt` existe sans `.venv`. `install.sh` installe `python3-venv` et `python3-pip`.
 - Les données sont dans `/opt/astrapanel/data` : `db.json` (configuration), `apps/<id>/` (fichiers des applis),
   `logs/` (journaux avec rotation, couleurs des applications comprises), `metrics.json` et `app-metrics.json`
   (historique des graphiques), `bin/cloudflared`.

@@ -1,6 +1,6 @@
 # AstraPanel : installation
 
-AstraPanel est un panel web, en français, pour héberger vos **bots Discord**, vos **sites web JavaScript**, vos
+AstraPanel est un panel web, en français, pour héberger vos **bots Discord** (Node.js ou Python), vos **sites web JavaScript**, vos
 **serveurs de jeu** (Minecraft, FiveM) et leurs **bases de données** (MongoDB, MySQL, MariaDB) sur votre propre machine. Ce guide explique, pas à pas, comment l'installer : choix de la machine et du système, commandes à
 taper, première connexion. Comptez 20 à 30 minutes, installation du système comprise.
 

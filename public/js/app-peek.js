@@ -2,7 +2,7 @@
 // montre son état et ses courbes de processeur et de mémoire de la dernière heure.
 import { api } from './api.js';
 import { state } from './state.js';
-import { TYPE_INFO, formatBytes, formatPercent, html, icon, setHTML, statusOf } from './ui.js';
+import { TYPE_INFO, formatBytes, formatPercent, html, icon, setHTML, statusOf, typeLabel } from './ui.js';
 
 const DELAY = 500;
 const CACHE_FOR = 15_000;
@@ -30,7 +30,7 @@ function render(app, data) {
   const rt = app.runtime;
   const cpu = data ? data.points.map((p) => [p[0], p[1]]) : [];
   const mem = data ? data.points.map((p) => [p[0], p[2]]) : [];
-  return html`<div class="peek-head"><span class="app-icon ${app.type}">${icon(type.icon)}</span><div><b>${app.name}</b><div class="peek-type">${type.label}</div></div><span class="badge ${s.cls}">${s.label}</span></div>
+  return html`<div class="peek-head"><span class="app-icon ${app.type}">${icon(type.icon)}</span><div><b>${app.name}</b><div class="peek-type">${typeLabel(app)}</div></div><span class="badge ${s.cls}">${s.label}</span></div>
     <div class="peek-row"><span>${icon('cpu')} Processeur</span><b>${rt.status === 'running' && rt.cpu !== null ? formatPercent(rt.cpu) : '—'}</b></div>
     ${data ? spark(cpu, 'cpu') : html`<div class="peek-empty">Chargement…</div>`}
     <div class="peek-row"><span>${icon('memory')} Mémoire</span><b>${rt.status === 'running' && rt.memory ? formatBytes(rt.memory) : '—'}</b></div>

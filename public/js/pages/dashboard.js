@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { isAdmin, onAppsChange, saveAppOrder, sortedApps, state } from '../state.js';
 import { makeSortable } from '../sortable.js';
-import { $, TYPE_INFO, appGroup, formatBytes, formatDuration, formatPercent, html, icon, setHTML, statusOf, toast } from '../ui.js';
+import { $, TYPE_INFO, appGroup, formatBytes, formatDuration, formatPercent, groupByOwner, html, icon, ownerAvatar, ownerName, setHTML, statusOf, toast, typeLabel } from '../ui.js';
 
 const num = (v, d = 1) => v.toFixed(d).replace('.', ',');
 
@@ -132,8 +132,8 @@ function appTile(app, maxMem) {
   const running = rt.status === 'running';
   const cpu = running && rt.cpu !== null ? rt.cpu : null;
   const mem = running && rt.memory ? rt.memory : null;
-  const where = app.domains?.[0] || (app.port ? `port ${app.port}` : type.label);
-  return html`<a class="dash-app" href="/apps/${app.id}" data-id="${app.id}" data-group="${appGroup(app).id}" draggable="false" title="${app.name} — ${type.label}">
+  const where = app.domains?.[0] || (app.port ? `port ${app.port}` : typeLabel(app));
+  return html`<a class="dash-app" href="/apps/${app.id}" data-id="${app.id}" data-group="${appGroup(app).id}" draggable="false" title="${app.name} — ${typeLabel(app)}">
     <span class="dash-app-head">
       <span class="app-tile-icon type-${app.type}">${icon(type.icon)}</span>
       <span class="dash-app-name"><b>${app.name}</b><span class="dash-app-sub"><span class="dot ${s.cls}"></span><span class="dash-app-state ${s.cls}">${s.label}</span> · ${where}</span></span>
@@ -145,24 +145,35 @@ function appTile(app, maxMem) {
   </a>`;
 }
 
+const newTile = () => html`<a class="dash-app dash-app-new" href="/new">
+  <span class="dash-app-plus">${icon('plus')}</span>
+  <b>Nouvelle application</b>
+</a>`;
+
+// Applications de plusieurs comptes : une section par créateur (le compte connecté d'abord), comme les dossiers de
+// la barre latérale ; la tuile « Nouvelle application » va avec ses propres applications
 function launcher(apps) {
   const running = apps.filter((a) => a.runtime.status === 'running').length;
   const maxMem = Math.max(64 * 1048576, ...apps.map((a) => a.runtime.memory || 0));
+  const folders = groupByOwner(apps, state.user);
+  const mine = (f) => f.id && f.id === state.user?.id;
   return html`<div class="widget-head">
       <h2>${icon('grid')} Applications</h2>
       <span class="dash-count">${apps.length ? html`<b>${running}</b> / ${apps.length} en ligne` : ''}</span>
     </div>
-    <div class="dash-apps sort-list">
-      ${apps.map((app) => appTile(app, maxMem))}
-      <a class="dash-app dash-app-new" href="/new">
-        <span class="dash-app-plus">${icon('plus')}</span>
-        <b>Nouvelle application</b>
-      </a>
-    </div>`;
+    ${folders.length > 1
+      ? html`${mine(folders[0]) ? '' : html`<div class="dash-apps">${newTile()}</div>`}
+          ${folders.map(
+            (f) => html`<section class="dash-owner" aria-label="Applications de ${ownerName(f.owner)}">
+              <div class="dash-owner-head">${ownerAvatar(f.owner, 'sm')}<b>${ownerName(f.owner)}</b>${mine(f) ? html`<span class="side-owner-me">vous</span>` : ''}<span class="side-group-count">${f.apps.length}</span></div>
+              <div class="dash-apps sort-list">${f.apps.map((app) => appTile(app, maxMem))}${mine(f) ? newTile() : ''}</div>
+            </section>`,
+          )}`
+      : html`<div class="dash-apps sort-list">${apps.map((app) => appTile(app, maxMem))}${newTile()}</div>`}`;
 }
 const launcherKey = (apps) =>
   apps
-    .map((a) => `${a.id}:${a.name}:${a.type}:${a.domains?.[0] || a.port}:${statusOf(a).label}:${Math.round(a.runtime.cpu || 0)}:${Math.round((a.runtime.memory || 0) / 1048576)}`)
+    .map((a) => `${a.id}:${a.name}:${a.type}:${a.owner?.id}:${a.owner?.username}:${a.owner?.avatar}:${a.domains?.[0] || a.port}:${statusOf(a).label}:${Math.round(a.runtime.cpu || 0)}:${Math.round((a.runtime.memory || 0) / 1048576)}`)
     .join('|');
 
 // ---- Machine : nom, système, durée depuis le démarrage, adresse ----------------------------------------
@@ -212,7 +223,7 @@ export function renderDashboard(view, page) {
 
 
   // Lanceur : redessiné seulement quand une application change. Même ordre que la barre latérale
-  // (par catégorie, puis glisser-déposer : une tuile se déplace parmi celles de sa catégorie).
+  // (par créateur, par catégorie, puis glisser-déposer : une tuile se déplace parmi celles de sa catégorie).
   let shownApps = null;
   const sorter = makeSortable($('#launcher', root), { item: '.dash-app[data-id]', onSort: (ids) => saveAppOrder(ids).catch((err) => toast(err.message, 'err')) });
   page.onCleanup(() => sorter.destroy());

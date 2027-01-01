@@ -111,6 +111,8 @@ const ICONS = {
   image: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>',
   film: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18M17 3v18M3 7.5h4M3 12h18M3 16.5h4M17 7.5h4M17 16.5h4"/>',
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  nodejs: '<path d="M9 9v8.44c0 1.08-1.27 1.8-2.25 1.2L4.5 17.2c-.33-.2-.5-.52-.5-.88V7.68c0-.36.17-.68.5-.88l6.75-3.96c.33-.2.67-.2 1 0L19 6.8c.33.2.5.52.5.88v8.64c0 .36-.17.68-.5.88l-6.75 3.96c-.33.2-.67.2-1 0L9.5 20.16"/><path d="M17 10c0-.55-.45-1-1-1h-2c-.55 0-1 .45-1 1v1.5c0 .55.45 1 1 1h2c.55 0 1 .45 1 1V15c0 .55-.45 1-1 1h-2c-.55 0-1-.45-1-1"/>',
+  python: '<path d="M12 9H5a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h3"/><path d="M12 15h7a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3"/><path d="M8 9V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-4a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-4"/><path d="M11 6v.01M13 18v.01"/>',
   fileCode: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2M14 17l2-2-2-2"/>',
   fileArchive: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 8h1M10 11h1M10 14h1M10 17h1"/>',
   fileText: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8M16 17H8M10 9H8"/>',
@@ -322,6 +324,8 @@ export const TYPE_INFO = {
   mysql: { label: 'Base MySQL', icon: 'database' },
   mariadb: { label: 'Base MariaDB', icon: 'waves' },
 };
+// Libellé du type d'une application (bot : avec son langage s'il est écrit en Python)
+export const typeLabel = (app) => (app?.type === 'bot' && app.lang === 'python' ? 'Bot Discord · Python' : TYPE_INFO[app?.type]?.label || app?.type || '');
 // serveurs de jeux (port ouvert dans la box, domaine « DNS uniquement », 15 ports attitrés)
 export const isGame = (type) => type === 'minecraft' || type === 'fivem';
 // bases de données (programme téléchargé par le panel, accès réservé à la machine ou au réseau local)
@@ -340,6 +344,21 @@ export const APP_GROUPS = [
 ];
 const OTHER_GROUP = { id: 'other', label: 'Autres', icon: 'box', types: [] };
 export const appGroup = (app) => APP_GROUPS.find((g) => g.types.includes(app.type)) || OTHER_GROUP;
+
+// Applications rangées par créateur (un dossier par compte) : [{ id, owner, apps }], le compte connecté d'abord, puis
+// les autres par pseudo, les comptes supprimés à la fin. L'ordre des applications est gardé.
+export function groupByOwner(apps, me) {
+  const folders = new Map();
+  for (const app of apps) {
+    const id = app.owner?.id || '';
+    if (!folders.has(id)) folders.set(id, { id, owner: app.owner || null, apps: [] });
+    folders.get(id).apps.push(app);
+  }
+  const rank = (f) => (f.id && f.id === me?.id ? 0 : f.owner?.username ? 1 : 2);
+  return [...folders.values()].sort((a, b) => rank(a) - rank(b) || (a.owner?.username || '').localeCompare(b.owner?.username || '', 'fr', { sensitivity: 'base' }));
+}
+export const ownerName = (owner) => owner?.username || (owner?.deleted ? 'Compte supprimé' : 'Sans créateur');
+export const ownerAvatar = (owner, cls = '') => (owner?.username ? avatar(owner, cls) : html`<span class="avatar ${cls}" aria-hidden="true">${icon('user')}</span>`);
 
 // Applications rangées par catégorie : [{ group, apps }], sans les catégories vides
 export function groupApps(apps) {

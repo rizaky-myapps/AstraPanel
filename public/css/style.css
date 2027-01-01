@@ -6080,6 +6080,26 @@ a.dash-stat.gauge:hover {
   grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
   gap: 12px;
 }
+/* applications de plusieurs comptes : une section par créateur */
+.dash-owner + .dash-owner,
+.dash-apps + .dash-owner {
+  margin-top: 18px;
+}
+.dash-owner-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13.5px;
+}
+.dash-owner-head b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dash-owner-head .side-group-count {
+  margin-left: 2px;
+}
 .dash-app {
   display: flex;
   flex-direction: column;
@@ -6878,6 +6898,13 @@ select option {
   min-width: 0;
   max-width: 320px;
 }
+/* ---- Langage d'un bot : vert Node.js, bleu Python (lisibles en clair comme en sombre) ---- */
+.app-icon.lang-node {
+  color: #6aa84f;
+}
+.app-icon.lang-python {
+  color: #4b8bf5;
+}
 /* ---- Bases de données : vert feuille (MongoDB), bleu dauphin (MySQL), ambre et bleu nuit (MariaDB) ---- */
 .app-icon.mongodb {
   color: #22c55e;
@@ -7057,6 +7084,85 @@ select option {
   width: 15px;
   height: 15px;
   color: #4ade80;
+}
+
+/* ---- Liste des applications : un dossier par créateur (ouvrable, fermable) ---- */
+.side-owner + .side-owner {
+  margin-top: 4px;
+}
+.side-owner-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.side-owner-head::-webkit-details-marker {
+  display: none;
+}
+.side-owner-head:hover {
+  background: var(--panel-2);
+}
+.side-owner-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.side-owner-head .avatar.xs {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  font-size: 10px;
+}
+.side-owner-head .avatar.xs svg {
+  width: 12px;
+  height: 12px;
+}
+.side-owner-name {
+  min-width: 0;
+}
+.side-owner-me {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.side-owner-head .side-group-count {
+  margin-left: auto;
+}
+.side-owner-caret {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--faint);
+  transition: transform 0.18s ease;
+}
+.side-owner-caret svg {
+  width: 14px;
+  height: 14px;
+}
+.side-owner:not([open]) .side-owner-caret {
+  transform: rotate(-90deg);
+}
+.side-owner-body {
+  margin: 0 0 4px 17px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-owner-caret {
+    transition: none;
+  }
 }
 
 /* ---- Liste des applications : catégories (bots, sites, serveurs) et glisser-déposer ---- */

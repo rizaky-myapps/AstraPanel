@@ -47,10 +47,11 @@ case "$(uname -m)" in
 esac
 
 # --- Paquets système ---------------------------------------------------------
-info "Installation des paquets système (git, unzip, outils de compilation)…"
+info "Installation des paquets système (git, unzip, outils de compilation, Python)…"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y ca-certificates curl gnupg git zip unzip tar rsync build-essential python3 e2fsprogs fdisk
+# python3-venv et python3-pip : bots Python (environnement virtuel .venv par application, dépendances par pip)
+apt-get install -y ca-certificates curl gnupg git zip unzip tar rsync build-essential python3 python3-venv python3-pip e2fsprogs fdisk
 
 # --- Node.js -----------------------------------------------------------------
 need_node=1
